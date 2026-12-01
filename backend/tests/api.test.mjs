@@ -1,0 +1,191 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildApp } from '../src/app.mjs';
+import { openDb, truncateAll } from '../src/db.mjs';
+import { createUser } from '../src/auth.mjs';
+
+const PW = 'kata-sandi-uji-1';
+if (!process.env.DATABASE_URL_TEST) throw new Error('Set DATABASE_URL_TEST (database khusus test; isinya dikosongkan)');
+const db = await openDb(process.env.DATABASE_URL_TEST);
+after(() => db.close());
+
+async function setup() {
+  await truncateAll(db);
+  const app = buildApp({ db });
+  await createUser(db, { name: 'Admin', email: 'admin@kandang.test', password: PW, role: 'admin' });
+  const login = async (email, password = PW) => {
+    const res = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { email, password } });
+    return { res, cookies: { sp_session: res.cookies.find((c) => c.name === 'sp_session')?.value } };
+  };
+  const admin = (await login('admin@kandang.test')).cookies;
+  const as = (cookies) => (method, url, payload) => app.inject({ method, url, payload, cookies });
+  const device = (key) => (method, url, payload) => app.inject({ method, url, payload, headers: { authorization: `Bearer ${key}` } });
+  return { db, app, login, admin: as(admin), as, device };
+}
+
+async function coopWithDevice(t) {
+  const coop = (await t.admin('POST', '/api/v1/admin/coops', { name: 'Kandang Utama', flockCount: 12 })).json().coop;
+  const created = (await t.admin('POST', '/api/v1/admin/devices', { coopId: coop.id, name: 'ESP32-C3' })).json();
+  return { coop, esp: t.device(created.apiKey), deviceId: created.device.id };
+}
+
+async function registerUser(t, email = 'rani@kandang.test') {
+  const res = await t.app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { name: 'Rani', email, password: PW } });
+  assert.equal(res.statusCode, 201);
+  const user = res.json().user;
+  return { user, req: t.as({ sp_session: res.cookies.find((c) => c.name === 'sp_session').value }) };
+}
+
+test('register selalu pengguna, sandi di-hash, cookie HttpOnly', async () => {
+  const t = await setup();
+  const res = await t.app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { name: 'X', email: 'X@Kandang.test', password: PW, role: 'admin' } });
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.json().user.role, 'pengguna');
+  assert.equal(res.json().user.email, 'x@kandang.test');
+  const cookie = res.cookies.find((c) => c.name === 'sp_session');
+  assert.equal(cookie.httpOnly, true);
+  assert.equal(cookie.sameSite, 'Lax');
+  const row = await t.db.prepare('SELECT password_hash FROM users WHERE email = ?').get('x@kandang.test');
+  assert.match(row.password_hash, /^scrypt\$/);
+  const dup = await t.app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { name: 'X', email: 'x@kandang.test', password: PW } });
+  assert.equal(dup.statusCode, 409);
+  const short = await t.app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { name: 'Y', email: 'y@kandang.test', password: '123' } });
+  assert.equal(short.statusCode, 400);
+});
+
+test('login salah 401, rate limit 429 setelah 5 gagal', async () => {
+  const t = await setup();
+  for (let i = 0; i < 5; i += 1) assert.equal((await t.login('admin@kandang.test', 'salah-salah')).res.statusCode, 401);
+  assert.equal((await t.login('admin@kandang.test')).res.statusCode, 429);
+});
+
+test('role: pengguna tidak bisa akses admin; tanpa sesi 401', async () => {
+  const t = await setup();
+  const { req } = await registerUser(t);
+  assert.equal((await req('GET', '/api/v1/admin/users')).statusCode, 403);
+  assert.equal((await t.app.inject({ method: 'GET', url: '/api/v1/auth/me' })).statusCode, 401);
+  assert.equal((await t.admin('GET', '/api/v1/admin/users')).statusCode, 200);
+});
+
+test('pengguna hanya melihat kandang yang ditautkan', async () => {
+  const t = await setup();
+  const { coop } = await coopWithDevice(t);
+  const { user, req } = await registerUser(t);
+  assert.equal((await req('GET', `/api/v1/coops/${coop.id}/dashboard`)).statusCode, 404);
+  assert.equal((await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] })).statusCode, 200);
+  const dash = await req('GET', `/api/v1/coops/${coop.id}/dashboard`);
+  assert.equal(dash.statusCode, 200);
+  assert.equal(dash.json().telemetry, null);
+  assert.equal(dash.json().connection.online, false);
+  assert.deepEqual((await req('GET', '/api/v1/auth/me')).json().coops.map((c) => c.id), [coop.id]);
+});
+
+test('ESP: key salah 401; telemetri masuk ke dashboard', async () => {
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  assert.equal((await t.device('salah')('POST', '/api/v1/device/telemetry', {})).statusCode, 401);
+  const res = await esp('POST', '/api/v1/device/telemetry', {
+    temperature_c: 28.4, humidity_pct: 67, firmware: 'v0.1.0', rssi: -60,
+    actuators: { water_pump: { on: false }, lighting: { on: true }, music: { on: true, volume: 45, track: 1 } },
+  });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json().commands, []);
+  const dash = (await t.admin('GET', `/api/v1/coops/${coop.id}/dashboard`)).json();
+  assert.equal(dash.connection.online, true);
+  assert.equal(dash.telemetry.temperatureC, 28.4);
+  assert.equal(dash.telemetry.feedLevelPercent, undefined);
+  assert.equal(dash.actuators.lighting.on, true);
+  assert.equal(dash.actuators.waterPump.on, false);
+  assert.deepEqual({ ...dash.actuators.music, reportedAt: null }, { on: true, volume: 45, track: 1, reportedAt: null });
+  assert.equal((await esp('POST', '/api/v1/device/telemetry', { humidity_pct: 150 })).statusCode, 400);
+  const series = (await t.admin('GET', `/api/v1/coops/${coop.id}/telemetry`)).json();
+  assert.equal(series.points.length, 1);
+});
+
+test('alur perintah: pengguna -> pending -> sent -> done', async () => {
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  const { user, req } = await registerUser(t);
+  await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] });
+
+  assert.equal((await req('POST', `/api/v1/coops/${coop.id}/actuators/water_pump`, { on: true, volume: 3 })).statusCode, 400);
+  assert.equal((await req('POST', `/api/v1/coops/${coop.id}/actuators/camera`, { on: true })).statusCode, 400);
+  const sent = await req('POST', `/api/v1/coops/${coop.id}/actuators/water_pump`, { on: true });
+  assert.equal(sent.statusCode, 202);
+  const { id } = sent.json().command;
+  assert.equal(sent.json().command.status, 'pending');
+
+  const poll = (await esp('POST', '/api/v1/device/telemetry', {})).json();
+  assert.deepEqual(poll.commands, [{ id, actuator: 'water_pump', on: true }]);
+  assert.deepEqual((await esp('POST', '/api/v1/device/telemetry', {})).json().commands, []);
+  assert.equal((await req('GET', `/api/v1/commands/${id}`)).json().command.status, 'sent');
+
+  assert.equal((await esp('POST', `/api/v1/device/commands/${id}/ack`, { ok: true })).statusCode, 200);
+  assert.equal((await req('GET', `/api/v1/commands/${id}`)).json().command.status, 'done');
+  assert.equal((await esp('POST', `/api/v1/device/commands/${id}/ack`, { ok: true })).statusCode, 409);
+  const log = (await t.admin('GET', '/api/v1/admin/audit-log')).json().entries;
+  assert.ok(log.some((e) => e.action === 'actuator_command' && e.detail.commandId === id));
+});
+
+test('perintah kedaluwarsa tidak dikirim ke ESP', async () => {
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  const { id } = (await t.admin('POST', `/api/v1/coops/${coop.id}/actuators/water_pump`, { on: true })).json().command;
+  await t.db.prepare('UPDATE commands SET created_at = ? WHERE id = ?').run(Date.now() - 61_000, id);
+  assert.deepEqual((await esp('POST', '/api/v1/device/telemetry', {})).json().commands, []);
+  assert.equal((await t.admin('GET', `/api/v1/commands/${id}`)).json().command.status, 'expired');
+});
+
+test('ESP kandang lain tidak bisa ack perintah kandang ini', async () => {
+  const t = await setup();
+  const a = await coopWithDevice(t);
+  const b = await coopWithDevice(t);
+  const { id } = (await t.admin('POST', `/api/v1/coops/${a.coop.id}/actuators/music`, { on: true, volume: 30 })).json().command;
+  await a.esp('POST', '/api/v1/device/telemetry', {});
+  assert.equal((await b.esp('POST', `/api/v1/device/commands/${id}/ack`, { ok: true })).statusCode, 404);
+});
+
+test('rotate key mematikan key lama', async () => {
+  const t = await setup();
+  const { esp, deviceId } = await coopWithDevice(t);
+  const { apiKey } = (await t.admin('POST', `/api/v1/admin/devices/${deviceId}/rotate-key`)).json();
+  assert.equal((await esp('POST', '/api/v1/device/telemetry', {})).statusCode, 401);
+  assert.equal((await t.device(apiKey)('POST', '/api/v1/device/telemetry', {})).statusCode, 200);
+});
+
+test('nonaktifkan pengguna mencabut sesi; admin tidak bisa menonaktifkan diri', async () => {
+  const t = await setup();
+  const { user, req } = await registerUser(t);
+  assert.equal((await t.admin('PATCH', `/api/v1/admin/users/${user.id}`, { active: false })).statusCode, 200);
+  assert.equal((await req('GET', '/api/v1/auth/me')).statusCode, 401);
+  assert.equal((await t.login('rani@kandang.test')).res.statusCode, 403);
+  const me = (await t.admin('GET', '/api/v1/auth/me')).json().user;
+  assert.equal((await t.admin('PATCH', `/api/v1/admin/users/${me.id}`, { role: 'pengguna' })).statusCode, 400);
+});
+
+test('ganti sandi mencabut sesi lain', async () => {
+  const t = await setup();
+  const { req } = await registerUser(t);
+  const other = t.as((await t.login('rani@kandang.test')).cookies);
+  assert.equal((await req('POST', '/api/v1/auth/me/password', { currentPassword: PW, newPassword: 'sandi-baru-123' })).statusCode, 200);
+  assert.equal((await req('GET', '/api/v1/auth/me')).statusCode, 200);
+  assert.equal((await other('GET', '/api/v1/auth/me')).statusCode, 401);
+});
+
+test('CSRF: origin asing ditolak, origin sama diterima', async () => {
+  const t = await setup();
+  const post = (origin) => t.app.inject({
+    method: 'POST', url: '/api/v1/auth/login', headers: { origin, host: 'localhost:3000' },
+    payload: { email: 'admin@kandang.test', password: PW },
+  });
+  assert.equal((await post('https://jahat.example')).statusCode, 403);
+  assert.equal((await post('null')).statusCode, 403);
+  assert.equal((await post('http://localhost:3000')).statusCode, 200);
+});
+
+test('logout menghapus sesi', async () => {
+  const t = await setup();
+  const { req } = await registerUser(t);
+  assert.equal((await req('POST', '/api/v1/auth/logout')).statusCode, 200);
+  assert.equal((await req('GET', '/api/v1/auth/me')).statusCode, 401);
+});
