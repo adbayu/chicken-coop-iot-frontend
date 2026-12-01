@@ -1,17 +1,17 @@
 /* Kandang ayam interaktif — lampu, musik, dan tidur malam. */
 
 :root {
-  --bg: #0D1A14;
-  --bg-2: #16281E;
-  --surface: #1C3426;
-  --line: #2A4433;
-  --text: #F2FBF4;
-  --text-2: #B9D8C3;
-  --muted: #7E9C89;
-  --gold: #FFB515;
-  --fresh: #55B82A;
-  --on-gold: #0F2A1B;
-  --ease: cubic-bezier(.22, .61, .36, 1);
+  --bg: var(--ds-canvas);
+  --bg-2: var(--ds-surface-2);
+  --surface: var(--ds-surface-3);
+  --line: var(--ds-line);
+  --text: var(--ds-ink);
+  --text-2: var(--ds-ink-2);
+  --muted: var(--ds-muted);
+  --gold: var(--ds-gold);
+  --fresh: var(--ds-fresh);
+  --on-gold: var(--ds-on-accent);
+  --ease: var(--ds-ease);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -87,7 +87,7 @@ body {
   border: 1px solid var(--line);
   background:
     radial-gradient(ellipse at 50% 115%, rgba(85, 184, 42, .10), transparent 62%),
-    linear-gradient(180deg, #17291F, #0B1610);
+    linear-gradient(180deg, var(--ds-surface-3), var(--ds-canvas));
   box-shadow: 0 30px 80px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .04);
   overflow: hidden;
   transition: background 600ms var(--ease);
@@ -96,8 +96,8 @@ body {
 /* malam: panggung lebih gelap */
 .stage.is-night {
   background:
-    radial-gradient(ellipse at 50% 115%, rgba(60, 90, 140, .12), transparent 62%),
-    linear-gradient(180deg, #0A1220, #060B12);
+    radial-gradient(ellipse at 50% 115%, rgba(85, 184, 42, .06), transparent 62%),
+    linear-gradient(180deg, var(--ds-canvas), var(--ds-sidebar-bg-2));
 }
 
 /* ---------- kandang ---------- */
@@ -289,7 +289,7 @@ body {
   .chicken { width: 14%; }
   .lamp { width: 17%; }
   .panel-btn { width: 64px; }
-  .hint { font-size: 9.5px; white-space: normal; max-width: 90%; }
+  .hint { font-size: 10px; white-space: normal; max-width: 90%; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -103,7 +103,7 @@
   --ink: #2A1F0C;
   --ink-2: #4A3A20;
   --ink-3: #6B5733;
-  --muted: #7A6540;
+  --muted: #725E3A;
 
   --line: #E8CE9B;
   --line-2: #F3E3C4;
@@ -995,6 +995,8 @@ a { color: inherit; text-decoration: none; }
   box-shadow: var(--sh-glow);
 }
 .btn--primary:hover { background: var(--violet-2); border-color: var(--violet-2); }
+/* malam: krem di atas Fresh Green hanya 2.3:1 -> teks gelap 6.0:1 (sama dengan --ds-on-primary) */
+[data-theme="night"] .btn--primary { color: var(--on-gold); }
 
 .btn--ghost { border-color: transparent; background: transparent; }
 .btn--ghost:hover { background: var(--surface-3); border-color: var(--line); }

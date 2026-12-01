@@ -247,7 +247,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .page-context h1:focus { outline: none; }
 .page-context span { display: block; margin-top: 5px; color: var(--muted); font-size: 13px; }
 .topbar-meta { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
-.demo-badge { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 8px; border: 2px solid var(--secondary-border); border-radius: 7px; color: var(--secondary-fg); background: var(--secondary-bg); font-size: 9px; font-weight: 750; letter-spacing: .06em; }
+.demo-badge { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 8px; border: 2px solid var(--secondary-border); border-radius: 7px; color: var(--secondary-fg); background: var(--secondary-bg); font-size: 10px; font-weight: 750; letter-spacing: .06em; }
 .connection-state {
   display: inline-flex;
   align-items: center;
@@ -293,7 +293,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .simulation-notice { background: var(--water-soft); border-color: #cedfdd; color: #3d6265; }
 .simulation-notice > .icon { color: var(--water); margin-top: 1px; }
 .simulation-notice p { color: #3d6265; }
-.demo-label { display: inline-flex; align-items: center; width: fit-content; margin-left: 5px; padding: 2px 5px; border: 1px solid #e3d7c7; border-radius: 5px; color: #755a3b; background: #f5eee2; font-size: 8px; font-weight: 700; letter-spacing: .04em; vertical-align: 1px; }
+.demo-label { display: inline-flex; align-items: center; width: fit-content; margin-left: 5px; padding: 2px 5px; border: 1px solid #e3d7c7; border-radius: 5px; color: #755a3b; background: #f5eee2; font-size: 10px; font-weight: 700; letter-spacing: .04em; vertical-align: 1px; }
 .demo-alert { display: flex; align-items: center; gap: 11px; padding: 13px 15px; border: 1px solid #e5ceb6; border-radius: 12px; color: #654c32; background: #f8f0e5; }
 .demo-alert-mark { width: 9px; height: 9px; flex: 0 0 auto; border-radius: 50%; background: var(--copper); }
 .demo-alert > div { flex: 1; min-width: 0; }
@@ -423,7 +423,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .event-list { display: grid; }
 .event-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: start; gap: 12px; padding: 12px 0; border-bottom: 1px solid #eeece4; }
 .event-row:last-child { border-bottom: 0; }
-.event-type { display: inline-flex; justify-content: center; min-height: 24px; padding: 4px 7px; border: 1px solid #e2e1d7; border-radius: 7px; color: #59625a; background: #f6f6f0; font-size: 9px; font-weight: 680; }
+.event-type { display: inline-flex; justify-content: center; min-height: 24px; padding: 4px 7px; border: 1px solid #e2e1d7; border-radius: 7px; color: #59625a; background: #f6f6f0; font-size: 10px; font-weight: 680; }
 .event-copy { min-width: 0; }
 .event-copy strong { display: block; color: var(--ink); font-size: 11px; font-weight: 680; }
 .event-copy p { margin: 4px 0 0; color: var(--muted); font-size: 10px; line-height: 1.45; }
@@ -480,7 +480,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .trend-unit { color: var(--muted); font-size: 10px; font-weight: 650; }
 .trend-chart { display: block; width: 100%; height: 148px; margin-top: 13px; overflow: visible; }
 .chart-gridline { stroke: var(--neutral-soft); stroke-width: 1; stroke-dasharray: 3 5; }
-.trend-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 9px; }
+.trend-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
 
 .control-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .control-card { display: flex; flex-direction: column; min-height: 300px; }
@@ -709,7 +709,7 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   .environment-reading { min-height: 98px; }
   .module-row { grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; }
   .module-row > .row-arrow { display: none; }
-  .status-tag { font-size: 9px; padding-inline: 7px; }
+  .status-tag { font-size: 10px; padding-inline: 7px; }
   .sensor-grid { grid-template-columns: 1fr; }
   .trend-grid { grid-template-columns: 1fr; }
   .sensor-card { min-height: 154px; }

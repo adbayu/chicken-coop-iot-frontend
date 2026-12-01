@@ -1,0 +1,231 @@
+/* ==========================================================================
+   Design tokens Smart Poultry — sumber tunggal untuk landing, panel pengguna,
+   dan halaman interaktif (kandang, telur). Panel admin memiliki salinan sendiri
+   di src/admin/styles.css; kesamaannya dijaga tests/tokens.test.ts.
+
+   Tiga lapis:
+   1. Primitif  — 7 warna resmi + skala tipografi, radius, jarak, gerak.
+   2. Semantik  — --ds-canvas, --ds-ink, --ds-primary, status, data grafik, sidebar.
+                  Nilainya berganti per tema; komponen hanya memakai lapis ini.
+   3. Alias     — tiap permukaan memetakan nama lamanya ke token (lihat user-theme.css,
+                  landing.css) agar CSS lama tidak perlu ditulis ulang.
+
+   Tema dipilih lewat atribut yang SUDAH dipakai tiap permukaan:
+     siang (default)  : tanpa atribut | data-theme="siang"
+     sore             : data-theme="sore" | data-time-period="sore" + data-color-mode="light"
+     malam            : data-theme="malam" | data-color-mode="dark"
+
+   Aturan kontras: Fresh/Orange/Gold hanya untuk isian, titik, dan penanda di
+   kanvas terang. Teks memakai --ds-ink*, --ds-muted, --ds-primary-text, atau
+   status *-fg. Pasangan penting diuji di tests/tokens.test.ts (WCAG AA).
+   ========================================================================== */
+
+:root {
+  /* ---------- 1. primitif ---------- */
+
+  /* palet resmi */
+  --ds-forest: #006B35;
+  --ds-deep: #00843D;
+  --ds-fresh: #55B82A;
+  --ds-orange: #FF8A00;
+  --ds-gold: #FFB515;
+  --ds-cream: #FFF4D8;
+  --ds-white: #FFFFFF;
+
+  /* tipografi: lantai 10px untuk label, 12-13px untuk isi */
+  --ds-font: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ds-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", monospace;
+  --ds-fs-2xs: 10px;
+  --ds-fs-xs: 11px;
+  --ds-fs-sm: 12px;
+  --ds-fs-md: 13px;
+  --ds-fs-lg: 15px;
+  --ds-fs-xl: 18px;
+  --ds-fs-2xl: 24px;
+  --ds-fs-3xl: 32px;
+
+  /* radius */
+  --ds-r-sm: 6px;
+  --ds-r-md: 8px;
+  --ds-r-lg: 11px;
+  --ds-r-xl: 14px;
+  --ds-r-2xl: 18px;
+  --ds-r-pill: 99px;
+
+  /* jarak (kelipatan 4) */
+  --ds-s-1: 4px;
+  --ds-s-2: 8px;
+  --ds-s-3: 12px;
+  --ds-s-4: 16px;
+  --ds-s-5: 20px;
+  --ds-s-6: 24px;
+  --ds-s-8: 32px;
+
+  /* gerak */
+  --ds-ease: cubic-bezier(.22, .61, .36, 1);
+  --ds-ease-bounce: cubic-bezier(.34, 1.4, .64, 1);
+  --ds-dur-fast: 160ms;
+  --ds-dur: 300ms;
+
+  /* ---------- 2. semantik: SIANG (default) ---------- */
+  color-scheme: light;
+
+  --ds-canvas: #FFF4D8;
+  --ds-canvas-2: #FCEBC4;
+  --ds-surface: #FFFFFF;
+  --ds-surface-2: #F1F5E9;
+  --ds-surface-3: #E6EEDD;
+
+  --ds-ink: #0F2A1B;
+  --ds-ink-2: #2E4A39;
+  --ds-ink-3: #44614F;
+  --ds-muted: #526E5C;
+
+  --ds-line: #C9DBBF;
+  --ds-line-soft: #E4EEDC;
+  --ds-line-strong: #A6C2A9;
+
+  /* aksi utama: isian tombol / item aktif, dan versi teks-nya */
+  --ds-primary: #006B35;
+  --ds-primary-2: #00843D;
+  --ds-primary-text: #006B35;
+  --ds-primary-hover: #005A2D;
+  --ds-primary-chip: rgba(0, 0, 0, .22);   /* chip kecil di atas isian primary */
+  --ds-on-primary: #FFF4D8;
+  --ds-accent: #FFB515;
+  --ds-on-accent: #0F2A1B;
+  --ds-focus: #00843D;
+
+  /* isian lembut (chip, bingkai ikon) */
+  --ds-green-soft: #E3F1DC;
+  --ds-gold-soft: #FBE7B0;
+
+  /* status: teks, latar, titik */
+  --ds-ok-fg: #006B35;   --ds-ok-bg: rgba(0, 107, 53, .10);    --ds-ok-dot: #00843D;
+  --ds-warn-fg: #7A3F00; --ds-warn-bg: rgba(255, 181, 21, .22); --ds-warn-dot: #FFB515;
+  --ds-bad-fg: #B23C00;  --ds-bad-bg: rgba(255, 138, 0, .15);   --ds-bad-dot: #FF8A00;
+  --ds-info-fg: #006B35; --ds-info-bg: rgba(85, 184, 42, .13);  --ds-info-dot: #55B82A;
+  --ds-neutral-fg: #44614F; --ds-neutral-bg: rgba(15, 42, 27, .05); --ds-neutral-dot: #8AA79A;
+
+  /* data grafik (garis >= 3:1 pada --ds-surface) */
+  --ds-data-temp: #C96500;
+  --ds-data-humidity: #3A9220;
+  --ds-data-feed: #006B35;
+
+  /* sidebar / rail dan navigasi bawah */
+  --ds-sidebar-bg: #006B35;
+  --ds-sidebar-bg-2: #00552A;
+  --ds-sidebar-fg: #FFF4D8;
+  --ds-sidebar-muted: #DCF0E2;
+  --ds-sidebar-line: rgba(255, 244, 216, .16);
+  --ds-sidebar-hover: rgba(255, 244, 216, .10);
+  --ds-sidebar-active-bg: #00843D;
+  --ds-sidebar-active-fg: #FFFFFF;
+  --ds-sidebar-active-icon: #FFB515;
+
+  --ds-toast-bg: #0F2A1B;
+  --ds-toast-fg: #FFF4D8;
+
+  --ds-sh-xs: 0 1px 2px rgba(15, 42, 27, .06);
+  --ds-sh-sm: 0 2px 8px rgba(15, 42, 27, .07), 0 1px 2px rgba(15, 42, 27, .04);
+  --ds-sh-md: 0 10px 28px rgba(15, 42, 27, .10), 0 2px 6px rgba(15, 42, 27, .05);
+  --ds-sh-lg: 0 24px 56px rgba(15, 42, 27, .20);
+  --ds-glow: 0 6px 20px rgba(0, 107, 53, .24);
+}
+
+/* ---------- SORE: kanvas cream lebih pekat dan hangat ---------- */
+html[data-theme="sore"],
+html[data-time-period="sore"][data-color-mode="light"] {
+  --ds-canvas: #FFE9B8;
+  --ds-canvas-2: #FFDFA0;
+  --ds-surface: #FFFCF2;
+  --ds-surface-2: #FBF0D6;
+  --ds-surface-3: #F3E3C4;
+
+  --ds-ink: #2A1F0C;
+  --ds-ink-2: #4A3A20;
+  --ds-ink-3: #6B5733;
+  --ds-muted: #725E3A; /* #7A6540 hanya 4.3:1 di atas --ds-canvas-2 */
+
+  --ds-line: #E8CE9B;
+  --ds-line-soft: #F3E3C4;
+  --ds-line-strong: #D6B678;
+
+  --ds-green-soft: #E3F1DC;
+  --ds-gold-soft: #F8D58E;
+
+  --ds-ok-bg: rgba(0, 107, 53, .11);
+  --ds-warn-fg: #8A4A00; --ds-warn-bg: rgba(255, 138, 0, .16); --ds-warn-dot: #FF8A00;
+  --ds-bad-fg: #A33600;  --ds-bad-bg: rgba(255, 138, 0, .18);
+  --ds-info-bg: rgba(85, 184, 42, .15);
+  --ds-neutral-fg: #6B5733; --ds-neutral-bg: rgba(42, 31, 12, .06); --ds-neutral-dot: #A98F62;
+
+  --ds-toast-bg: #2A1F0C;
+
+  --ds-sh-xs: 0 1px 2px rgba(90, 66, 20, .07);
+  --ds-sh-sm: 0 2px 8px rgba(90, 66, 20, .08), 0 1px 2px rgba(90, 66, 20, .04);
+  --ds-sh-md: 0 10px 28px rgba(90, 66, 20, .11), 0 2px 6px rgba(90, 66, 20, .05);
+  --ds-sh-lg: 0 24px 56px rgba(90, 66, 20, .20);
+  --ds-glow: 0 6px 20px rgba(0, 107, 53, .22);
+}
+
+/* ---------- MALAM: kanvas hijau tua; aksi utama = Fresh Green + teks gelap ---------- */
+html[data-theme="malam"],
+html[data-theme="night"],
+html[data-color-mode="dark"] {
+  color-scheme: dark;
+
+  --ds-canvas: #0A1A11;
+  --ds-canvas-2: #0E2116;
+  --ds-surface: #0F2418;
+  --ds-surface-2: #16301F;
+  --ds-surface-3: #1C3025;
+
+  --ds-ink: #EAF6EC;
+  --ds-ink-2: #C2D8C9;
+  --ds-ink-3: #9DBAAB;
+  --ds-muted: #8AA79A;
+
+  --ds-line: #2C4436;
+  --ds-line-soft: #1C3025;
+  --ds-line-strong: #476754;
+
+  /* Fresh Green + teks gelap = 6.0:1. Krem di atas Fresh hanya 2.3:1, jadi dilarang. */
+  --ds-primary: #55B82A;
+  --ds-primary-2: #7BD64E;
+  --ds-primary-text: #7BD64E;
+  --ds-primary-hover: #7BD64E;
+  --ds-primary-chip: rgba(255, 255, 255, .28);
+  --ds-on-primary: #0F2A1B;
+  --ds-focus: #7BD64E;
+
+  --ds-green-soft: #16301F;
+  --ds-gold-soft: #3A2E0E;
+
+  --ds-ok-fg: #8FE06A;   --ds-ok-bg: rgba(85, 184, 42, .16);   --ds-ok-dot: #55B82A;
+  --ds-warn-fg: #FFC95C; --ds-warn-bg: rgba(255, 181, 21, .16); --ds-warn-dot: #FFB515;
+  --ds-bad-fg: #FFA94D;  --ds-bad-bg: rgba(255, 138, 0, .16);   --ds-bad-dot: #FF8A00;
+  --ds-info-fg: #8FE06A; --ds-info-bg: rgba(85, 184, 42, .14);  --ds-info-dot: #7BD64E;
+  --ds-neutral-fg: #9DBAAB; --ds-neutral-bg: rgba(234, 246, 236, .07); --ds-neutral-dot: #8AA79A;
+
+  --ds-data-temp: #FF8A00;
+  --ds-data-humidity: #55B82A;
+  --ds-data-feed: #7BD64E;
+
+  --ds-sidebar-bg: #06140C;
+  --ds-sidebar-bg-2: #04100A;
+  --ds-sidebar-fg: #FFF4D8;
+  --ds-sidebar-muted: #9DBAAB;
+  --ds-sidebar-line: rgba(255, 244, 216, .13);
+  --ds-sidebar-hover: rgba(255, 244, 216, .08);
+  --ds-sidebar-active-bg: #006B35;
+
+  --ds-toast-bg: #16301F;
+  --ds-toast-fg: #EAF6EC;
+
+  --ds-sh-xs: 0 1px 2px rgba(0, 0, 0, .5);
+  --ds-sh-sm: 0 3px 10px rgba(0, 0, 0, .40);
+  --ds-sh-md: 0 12px 30px rgba(0, 0, 0, .50);
+  --ds-sh-lg: 0 28px 64px rgba(0, 0, 0, .65);
+  --ds-glow: 0 6px 24px rgba(85, 184, 42, .26);
+}

@@ -6,13 +6,17 @@ Lokasi: `C:\Users\ega\chicken-coop-iot-frontend`
 
 ## Jalankan lokal
 
-Dari folder project:
+Butuh Node.js 24+. TypeScript + Vite, tanpa framework.
 
 ```text
-python -m http.server 4174 --bind 127.0.0.1
+npm install
+npm run dev          # http://127.0.0.1:5173/landing.html (proxy /api -> backend :3000)
+npm run build        # tsc strict + vite build -> dist/
+npm run preview      # sajikan dist/
+npm run typecheck    # tsc --noEmit
 ```
 
-Buka `http://127.0.0.1:4174/landing.html`.
+Buka `http://127.0.0.1:5173/landing.html`. Backend Fastify (`chicken-coop-iot-backend`) menyajikan `dist/` bila sudah di-build.
 
 Halaman:
 
@@ -53,7 +57,11 @@ Jumlah awal 12 ekor dan angka contoh untuk suhu, kelembapan, serta notifikasi te
 ## Uji
 
 ```text
-node --test tests/*.test.mjs
+npm test             # node --test tests/ (membaca .ts langsung, tanpa build)
 ```
+
+## Design system dan animasi
+
+Token warna, tema, tipografi, dan gerak ada di `src/tokens.css`; animasi Lottie di `src/assets/lottie/` (dibuat oleh `npm run build:lottie`). Aturan lengkap ada di `DESIGN.md`.
 
 Detail backend dan koneksi perangkat dapat ditambahkan setelah spesifikasi sistem IoT diterima. Repo AquSmartPonik hanya menjadi referensi tampilan dan tidak diubah.
