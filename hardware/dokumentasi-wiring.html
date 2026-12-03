@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dokumentasi Wiring · Smart Poultry System</title>
+<style>
+  :root {
+    --bg: #faf9f4; --surface: #ffffff; --ink: #1b1c19; --muted: #5b6157; --line: #d9ddd2;
+    --accent: #154212; --warn-bg: #fff4d8; --warn-ink: #6b4a00; --danger-bg: #fde8e6; --danger-ink: #8a1c12;
+    --w-5v: #d62828; --w-3v3: #e07a00; --w-gnd: #1f2937; --w-i2c: #1d6fd6; --w-uart: #138a4a; --w-sig: #7b3fbf; --w-12v: #b0006e; --w-ac: #8a1c12;
+    --box: #ffffff; --box-stroke: #3d4a3d; --box-title: #154212; --pin: #42493e; --soft: #f1f3ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c1510; --surface: #141e18; --ink: #dae5dc; --muted: #9aa89b; --line: #2b382d;
+      --accent: #4be277; --warn-bg: #3a2f12; --warn-ink: #ffd27a; --danger-bg: #3d1713; --danger-ink: #ffb4a9;
+      --w-5v: #ff6b6b; --w-3v3: #ffb347; --w-gnd: #c8d1c9; --w-i2c: #6aa8ff; --w-uart: #4be277; --w-sig: #c79bff; --w-12v: #ff7ac6; --w-ac: #ff8a7a;
+      --box: #141e18; --box-stroke: #869585; --box-title: #4be277; --pin: #b5c2b6; --soft: #1b2820;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 32px 20px 64px; }
+  header { margin-bottom: 28px; }
+  .eyebrow { color: var(--accent); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; font-size: 12px; }
+  h1 { margin: 6px 0 8px; font-size: 30px; line-height: 1.2; }
+  h2 { margin: 40px 0 12px; font-size: 21px; }
+  h3 { margin: 20px 0 8px; font-size: 16px; }
+  p { margin: 0 0 10px; max-width: 75ch; }
+  .meta { color: var(--muted); font-size: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
+  .figure { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px; overflow-x: auto; }
+  .figure svg { display: block; width: 100%; min-width: 900px; height: auto; }
+  .caption { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--soft); font-weight: 700; }
+  tr:last-child td { border-bottom: 0; }
+  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
+  .sw { display: inline-block; width: 22px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  .note { border-radius: 12px; padding: 12px 16px; margin: 12px 0; }
+  .note.warn { background: var(--warn-bg); color: var(--warn-ink); }
+  .note.danger { background: var(--danger-bg); color: var(--danger-ink); }
+  .note strong { display: block; margin-bottom: 4px; }
+  ol, ul { padding-left: 22px; margin: 0 0 10px; }
+  li { margin-bottom: 4px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+  .tag { font-size: 12px; font-weight: 700; border-radius: 6px; padding: 1px 6px; white-space: nowrap; }
+  .tag.missing { background: var(--warn-bg); color: var(--warn-ink); }
+  .tag.done { background: var(--soft); color: var(--ink, inherit); border: 1px solid var(--muted); }
+  .tag.later { background: var(--soft); color: var(--muted); border: 1px dashed var(--muted); }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
+
+  /* SVG */
+  .wire { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .w5v { stroke: var(--w-5v); } .w3v3 { stroke: var(--w-3v3); } .wgnd { stroke: var(--w-gnd); }
+  .wi2c { stroke: var(--w-i2c); } .wuart { stroke: var(--w-uart); } .wsig { stroke: var(--w-sig); }
+  .w12v { stroke: var(--w-12v); } .wac { stroke: var(--w-ac); }
+  .dash { stroke-dasharray: 8 6; }
+  .dot5v { fill: var(--w-5v); } .dot3v3 { fill: var(--w-3v3); } .dotgnd { fill: var(--w-gnd); } .doti2c { fill: var(--w-i2c); } .dot12v { fill: var(--w-12v); }
+  .box { fill: var(--box); stroke: var(--box-stroke); stroke-width: 2; }
+  .box.later { stroke-dasharray: 8 6; }
+  .box.missing { stroke: var(--warn-ink); stroke-dasharray: 4 4; }
+  .t-title { fill: var(--box-title); font: 700 15px "Plus Jakarta Sans", Arial, Helvetica, sans-serif; }
+  .t-sub { fill: var(--muted); font: 12px "Plus Jakarta Sans", Arial, Helvetica, sans-serif; }
+  .t-pin { fill: var(--pin); font: 600 12px ui-monospace, Menlo, monospace; }
+  .t-lbl { fill: var(--ink); font: 12px "Plus Jakarta Sans", Arial, Helvetica, sans-serif; }
+  .t-bus { font: 700 12px ui-monospace, Menlo, monospace; }
+  .t-warn { fill: var(--warn-ink); font: 700 12px "Plus Jakarta Sans", Arial, Helvetica, sans-serif; }
+  .t-danger { fill: var(--w-ac); font: 700 12px "Plus Jakarta Sans", Arial, Helvetica, sans-serif; }
+  .res { fill: var(--box); stroke: var(--w-3v3); stroke-width: 2; }
+  .stub { stroke: var(--box-stroke); stroke-width: 2; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="eyebrow">PKM Smart Poultry System · Ayam Petelur</div>
+    <h1>Dokumentasi wiring ESP32-C3 SuperMini</h1>
+    <p class="meta">Berdasarkan daftar alat per 01/12/2026. Demo MVP 08/12/2026.</p>
+    <div class="chips">
+      <span class="chip">ESP32-C3 SuperMini</span>
+      <span class="chip">SHT30 I2C</span>
+      <span class="chip">Relay 5V 4 channel</span>
+      <span class="chip">DFPlayer Mini + speaker 3W 4Ω</span>
+      <span class="chip">Box IP65 240×160×90 mm</span>
+    </div>
+  </header>
+
+  <div class="note warn">
+    <strong>Belum ada di daftar alat (perlu disiapkan sebelum merakit)</strong>
+    Adaptor 5V (minimal 2A, 4A bila lampu 12V dipasang) dan jack DC, resistor 4,7k ×2 untuk pull-up SHT30 (jika probe belum punya), serta konektor atau terminal untuk kabel yang keluar box. Di diagram ditandai garis putus-putus kuning.
+  </div>
+
+  <h2>1. Diagram utama (dirakit untuk demo)</h2>
+  <div class="figure">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" role="img" aria-labelledby="d1t d1d">
+    <title id="d1t">Diagram wiring utama Smart Poultry</title>
+    <desc id="d1d">Adaptor 5V memberi daya ke ESP32-C3, relay 4 channel, dan DFPlayer lewat jalur 5V dan GND bersama. SHT30 tersambung ke 3V3, GPIO6 (SDA), dan GPIO7 (SCL) dengan pull-up 4,7k. Relay IN1 sampai IN4 tersambung ke GPIO0, GPIO1, GPIO3, dan GPIO10. DFPlayer RX tersambung ke GPIO21 dan TX ke GPIO20, speaker di SPK_1 dan SPK_2, elco 1000 mikrofarad di antara VCC dan GND DFPlayer.</desc>
+
+    <!-- Legenda -->
+    <g transform="translate(640,36)">
+      <text class="t-title" x="0" y="0">Warna kabel</text>
+      <line class="wire w5v" x1="0" y1="20" x2="30" y2="20"/><text class="t-lbl" x="38" y="24">5V</text>
+      <line class="wire w3v3" x1="90" y1="20" x2="120" y2="20"/><text class="t-lbl" x="128" y="24">3V3</text>
+      <line class="wire wgnd" x1="180" y1="20" x2="210" y2="20"/><text class="t-lbl" x="218" y="24">GND</text>
+      <line class="wire wi2c" x1="280" y1="20" x2="310" y2="20"/><text class="t-lbl" x="318" y="24">I2C</text>
+      <line class="wire wuart" x1="0" y1="48" x2="30" y2="48"/><text class="t-lbl" x="38" y="52">UART</text>
+      <line class="wire wsig" x1="90" y1="48" x2="120" y2="48"/><text class="t-lbl" x="128" y="52">Sinyal relay</text>
+      <line class="wire wsig dash" x1="240" y1="48" x2="270" y2="48"/><text class="t-lbl" x="278" y="52">Cadangan</text>
+      <circle class="dotgnd" cx="15" cy="76" r="5"/><text class="t-lbl" x="38" y="80">Titik sambung (disolder)</text>
+    </g>
+
+    <!-- Adaptor 5V -->
+    <rect class="box missing" x="40" y="40" width="200" height="90" rx="12"/>
+    <text class="t-title" x="56" y="66">Adaptor 5V</text>
+    <text class="t-sub" x="56" y="86">2A, atau 4A bila ada lampu</text>
+    <text class="t-warn" x="56" y="110">Belum ada di daftar alat</text>
+    <line class="stub" x1="240" y1="70" x2="252" y2="70"/><text class="t-pin" x="248" y="62">+</text>
+    <line class="stub" x1="40" y1="105" x2="28" y2="105"/><text class="t-pin" x="48" y="125">−</text>
+
+    <!-- 5V bus -->
+    <path class="wire w5v" d="M252 70 H300 V160"/>
+    <path class="wire w5v" d="M300 160 H1150"/>
+    <text class="t-bus" x="310" y="152" fill="var(--w-5v)">JALUR 5V</text>
+    <circle class="dot5v" cx="300" cy="160" r="5"/>
+
+    <!-- GND bus -->
+    <path class="wire wgnd" d="M28 105 H20 V820 H1150"/>
+    <text class="t-bus" x="30" y="812" fill="var(--w-gnd)">JALUR GND (semua GND disatukan)</text>
+
+    <!-- SHT30 -->
+    <rect class="box" x="40" y="290" width="200" height="210" rx="12"/>
+    <text class="t-title" x="56" y="316">SHT30 probe</text>
+    <text class="t-sub" x="56" y="336">I2C, alamat 0x44</text>
+    <text class="t-sub" x="56" y="354">varian Outdoor</text>
+    <line class="stub" x1="240" y1="380" x2="250" y2="380"/>
+    <text class="t-pin" x="228" y="384" text-anchor="end">VCC</text>
+    <text class="t-pin" x="228" y="414" text-anchor="end">SDA</text>
+    <text class="t-pin" x="228" y="454" text-anchor="end">SCL</text>
+    <text class="t-pin" x="150" y="490" text-anchor="middle">GND</text>
+    <text class="t-sub" x="56" y="440">Cek warna kabel</text>
+    <text class="t-sub" x="56" y="456">di label probe</text>
+
+    <!-- 3V3 line from ESP to SHT30 VCC -->
+    <path class="wire w3v3" d="M240 380 H270 V330 H480"/>
+    <text class="t-lbl" x="420" y="322">3V3</text>
+    <!-- SDA / SCL -->
+    <path class="wire wi2c" d="M240 410 H480"/>
+    <path class="wire wi2c" d="M240 450 H480"/>
+    <text class="t-lbl" x="410" y="402">SDA</text>
+    <text class="t-lbl" x="410" y="442">SCL</text>
+    <!-- SHT GND -->
+    <path class="wire wgnd" d="M150 500 V820"/>
+    <circle class="dotgnd" cx="150" cy="820" r="5"/>
+
+    <!-- Pull-ups -->
+    <path class="wire w3v3 dash" d="M320 330 V410"/>
+    <rect class="res" x="312" y="350" width="16" height="36" rx="3"/>
+    <path class="wire w3v3 dash" d="M380 330 V400 A10 10 0 0 1 380 420 V450"/>
+    <rect class="res" x="372" y="350" width="16" height="36" rx="3"/>
+    <circle class="dot3v3" cx="320" cy="330" r="5"/>
+    <circle class="dot3v3" cx="380" cy="330" r="5"/>
+    <circle class="doti2c" cx="320" cy="410" r="5"/>
+    <circle class="doti2c" cx="380" cy="450" r="5"/>
+    <text class="t-warn" x="296" y="292">Pull-up 4,7k ×2</text>
+    <text class="t-sub" x="296" y="308">bila probe belum punya</text>
+
+    <!-- ESP32-C3 -->
+    <rect class="box" x="480" y="230" width="240" height="380" rx="14"/>
+    <text class="t-title" x="600" y="262" text-anchor="middle">ESP32-C3 SuperMini</text>
+    <text class="t-sub" x="600" y="280" text-anchor="middle">WiFi · logika 3,3V</text>
+    <!-- top 5V -->
+    <path class="wire w5v" d="M560 230 V160"/><circle class="dot5v" cx="560" cy="160" r="5"/>
+    <text class="t-pin" x="560" y="300" text-anchor="middle">5V</text>
+    <!-- bottom GND -->
+    <path class="wire wgnd" d="M640 610 V820"/><circle class="dotgnd" cx="640" cy="820" r="5"/>
+    <text class="t-pin" x="640" y="598" text-anchor="middle">GND</text>
+    <!-- left pins -->
+    <text class="t-pin" x="492" y="334">3V3</text>
+    <text class="t-pin" x="492" y="414">GPIO6</text>
+    <text class="t-pin" x="492" y="454">GPIO7</text>
+    <!-- right pins -->
+    <text class="t-pin" x="708" y="314" text-anchor="end">GPIO0</text>
+    <text class="t-pin" x="708" y="354" text-anchor="end">GPIO1</text>
+    <text class="t-pin" x="708" y="394" text-anchor="end">GPIO3</text>
+    <text class="t-pin" x="708" y="434" text-anchor="end">GPIO10</text>
+    <text class="t-pin" x="708" y="524" text-anchor="end">GPIO21 TX</text>
+    <text class="t-pin" x="708" y="564" text-anchor="end">GPIO20 RX</text>
+    <text class="t-sub" x="590" y="476" text-anchor="middle">Hindari GPIO2, 8, 9</text>
+    <text class="t-sub" x="590" y="492" text-anchor="middle">(pin strapping)</text>
+
+    <!-- Relay -->
+    <rect class="box" x="840" y="230" width="230" height="240" rx="12"/>
+    <text class="t-title" x="955" y="256" text-anchor="middle">Relay 5V 4 channel</text>
+    <text class="t-sub" x="955" y="274" text-anchor="middle">optocoupler · aktif LOW</text>
+    <text class="t-pin" x="852" y="294">VCC</text>
+    <text class="t-pin" x="852" y="314">IN1</text>
+    <text class="t-pin" x="852" y="354">IN2</text>
+    <text class="t-pin" x="852" y="394">IN3</text>
+    <text class="t-pin" x="852" y="434">IN4</text>
+    <text class="t-pin" x="852" y="462">GND</text>
+    <text class="t-sub" x="1058" y="314" text-anchor="end">CH1 → lampu</text>
+    <text class="t-sub" x="1058" y="354" text-anchor="end">CH2 → pompa</text>
+    <text class="t-sub" x="1058" y="394" text-anchor="end">CH3 cadangan</text>
+    <text class="t-sub" x="1058" y="434" text-anchor="end">CH4 cadangan</text>
+    <text class="t-sub" x="1058" y="456" text-anchor="end">beban: lihat diagram 2</text>
+    <!-- relay VCC -->
+    <path class="wire w5v" d="M840 290 H800 V160"/><circle class="dot5v" cx="800" cy="160" r="5"/>
+    <!-- signals -->
+    <path class="wire wsig" d="M720 310 H840"/>
+    <path class="wire wsig" d="M720 350 H840"/>
+    <path class="wire wsig dash" d="M720 390 H840"/>
+    <path class="wire wsig dash" d="M720 430 H840"/>
+    <!-- relay GND with hops over UART lines -->
+    <path class="wire wgnd" d="M840 458 H770 V510 A10 10 0 0 1 770 530 V550 A10 10 0 0 1 770 570 V820"/>
+    <circle class="dotgnd" cx="770" cy="820" r="5"/>
+
+    <!-- DFPlayer -->
+    <rect class="box" x="840" y="490" width="200" height="140" rx="12"/>
+    <text class="t-title" x="940" y="514" text-anchor="middle">DFPlayer Mini</text>
+    <text class="t-sub" x="950" y="534" text-anchor="middle">+ microSD 8 GB</text>
+    <text class="t-pin" x="852" y="524">RX</text>
+    <text class="t-pin" x="852" y="564">TX</text>
+    <text class="t-pin" x="1028" y="554" text-anchor="end">VCC</text>
+    <text class="t-pin" x="1028" y="614" text-anchor="end">GND</text>
+    <text class="t-pin" x="900" y="620" text-anchor="middle">SPK_1</text>
+    <text class="t-pin" x="970" y="620" text-anchor="middle">SPK_2</text>
+    <!-- UART -->
+    <path class="wire wuart" d="M720 520 H840"/>
+    <path class="wire wuart" d="M840 560 H720"/>
+    <text class="t-lbl" x="790" y="512" text-anchor="middle"> </text>
+    <!-- DF VCC to 5V -->
+    <path class="wire w5v" d="M1040 550 H1150 V160"/>
+    <circle class="dot5v" cx="1100" cy="550" r="5"/>
+    <!-- DF GND -->
+    <path class="wire wgnd" d="M1040 610 H1100 V820"/>
+    <circle class="dotgnd" cx="1100" cy="610" r="5"/>
+    <circle class="dotgnd" cx="1100" cy="820" r="5"/>
+    <!-- elco -->
+    <path class="wire w5v" d="M1100 550 V574"/>
+    <line x1="1084" y1="576" x2="1116" y2="576" stroke="var(--box-stroke)" stroke-width="3"/>
+    <path d="M1084 586 Q1100 580 1116 586" fill="none" stroke="var(--box-stroke)" stroke-width="3"/>
+    <path class="wire wgnd" d="M1100 584 V610"/>
+    <text class="t-pin" x="1122" y="574">+</text>
+    <text class="t-lbl" x="1122" y="600">Elco</text>
+    <text class="t-sub" x="1122" y="616">1000µF</text>
+
+    <!-- Speaker -->
+    <path class="wire" d="M900 630 V700" stroke="var(--box-stroke)"/>
+    <path class="wire" d="M970 630 V700" stroke="var(--box-stroke)"/>
+    <rect class="box" x="860" y="700" width="150" height="70" rx="12"/>
+    <text class="t-title" x="935" y="728" text-anchor="middle">Speaker</text>
+    <text class="t-sub" x="935" y="748" text-anchor="middle">3W 4Ω</text>
+    <text class="t-sub" x="935" y="762" text-anchor="middle">jangan ke GND</text>
+
+    <!-- Pelampung -->
+    <rect class="box" x="220" y="620" width="300" height="110" rx="12"/>
+    <text class="t-title" x="236" y="646">Pelampung toren</text>
+    <text class="t-sub" x="236" y="666">Katup mekanis, isi air otomatis.</text>
+    <text class="t-sub" x="236" y="684">Tidak ada kabel ke box dan</text>
+    <text class="t-sub" x="236" y="702">tidak terbaca ESP32.</text>
+    <text class="t-sub" x="236" y="720">(menggantikan JSN-SR04T)</text>
+  </svg>
+  </div>
+  <p class="caption">Semua modul (kecuali probe SHT30, speaker, dan pelampung) berada di dalam box IP65. Kabel sinyal memakai silicone AWG 28.</p>
+
+  <h2>2. Tabel pin ESP32-C3 SuperMini</h2>
+  <table>
+    <thead><tr><th>Pin ESP32-C3</th><th>Ke</th><th>Fungsi</th><th>Kabel</th></tr></thead>
+    <tbody>
+      <tr><td><code>5V</code></td><td>Jalur 5V</td><td>Daya masuk dari adaptor (bukan dari USB saat terpasang di kandang)</td><td><span class="sw" style="background:var(--w-5v)"></span>merah</td></tr>
+      <tr><td><code>GND</code></td><td>Jalur GND</td><td>Ground bersama semua modul</td><td><span class="sw" style="background:var(--w-gnd)"></span>hitam</td></tr>
+      <tr><td><code>3V3</code></td><td>SHT30 VCC, pull-up 4,7k</td><td>Daya sensor 3,3V</td><td><span class="sw" style="background:var(--w-3v3)"></span>oranye</td></tr>
+      <tr><td><code>GPIO6</code></td><td>SHT30 SDA</td><td>I2C data</td><td><span class="sw" style="background:var(--w-i2c)"></span>biru</td></tr>
+      <tr><td><code>GPIO7</code></td><td>SHT30 SCL</td><td>I2C clock</td><td><span class="sw" style="background:var(--w-i2c)"></span>biru</td></tr>
+      <tr><td><code>GPIO0</code></td><td>Relay IN1</td><td>Lampu <span class="tag later">menyusul</span></td><td><span class="sw" style="background:var(--w-sig)"></span>ungu</td></tr>
+      <tr><td><code>GPIO1</code></td><td>Relay IN2</td><td>Pompa celup Victool 25W <span class="tag later">belum dibeli</span></td><td><span class="sw" style="background:var(--w-sig)"></span>ungu</td></tr>
+      <tr><td><code>GPIO3</code></td><td>Relay IN3</td><td>Cadangan</td><td><span class="sw" style="background:var(--w-sig)"></span>ungu</td></tr>
+      <tr><td><code>GPIO10</code></td><td>Relay IN4</td><td>Cadangan</td><td><span class="sw" style="background:var(--w-sig)"></span>ungu</td></tr>
+      <tr><td><code>GPIO21</code> (TX)</td><td>DFPlayer RX</td><td>Perintah musik (9600 baud)</td><td><span class="sw" style="background:var(--w-uart)"></span>hijau</td></tr>
+      <tr><td><code>GPIO20</code> (RX)</td><td>DFPlayer TX</td><td>Status DFPlayer</td><td><span class="sw" style="background:var(--w-uart)"></span>hijau</td></tr>
+      <tr><td><code>GPIO2, 8, 9</code></td><td>Tidak dipakai</td><td>Pin strapping: beban di pin ini bisa membuat ESP gagal boot</td><td>–</td></tr>
+      <tr><td><code>GPIO4, 5</code></td><td>Bebas</td><td>Dulu untuk JSN-SR04T (batal 01/12)</td><td>–</td></tr>
+    </tbody>
+  </table>
+
+  <h2>3. Sambungan per modul</h2>
+  <div class="grid2">
+    <div>
+      <h3>SHT30 probe</h3>
+      <table>
+        <tbody>
+          <tr><th>SHT30</th><th>Ke</th></tr>
+          <tr><td>VCC</td><td>ESP32-C3 3V3</td></tr>
+          <tr><td>GND</td><td>Jalur GND</td></tr>
+          <tr><td>SDA</td><td>GPIO6 + 4,7k ke 3V3</td></tr>
+          <tr><td>SCL</td><td>GPIO7 + 4,7k ke 3V3</td></tr>
+        </tbody>
+      </table>
+      <p class="meta" style="margin-top:8px">Kabel 1–2 m. Pasang di tempat teduh dengan kapsul menghadap ke bawah.</p>
+    </div>
+    <div>
+      <h3>Relay 4 channel (sisi input)</h3>
+      <table>
+        <tbody>
+          <tr><th>Relay</th><th>Ke</th></tr>
+          <tr><td>VCC</td><td>Jalur 5V</td></tr>
+          <tr><td>GND</td><td>Jalur GND</td></tr>
+          <tr><td>IN1 / IN2</td><td>GPIO0 / GPIO1</td></tr>
+          <tr><td>IN3 / IN4</td><td>GPIO3 / GPIO10 (cadangan)</td></tr>
+        </tbody>
+      </table>
+      <p class="meta" style="margin-top:8px">Aktif LOW: pin LOW = relay nyala. Di <code>setup()</code>, tulis HIGH dulu baru <code>pinMode(OUTPUT)</code> agar relay tidak klik saat boot.</p>
+    </div>
+    <div>
+      <h3>DFPlayer Mini</h3>
+      <table>
+        <tbody>
+          <tr><th>DFPlayer</th><th>Ke</th></tr>
+          <tr><td>VCC</td><td>Jalur 5V + elco 1000µF (+)</td></tr>
+          <tr><td>GND</td><td>Jalur GND + elco (−)</td></tr>
+          <tr><td>RX</td><td>GPIO21 (TX ESP)</td></tr>
+          <tr><td>TX</td><td>GPIO20 (RX ESP)</td></tr>
+          <tr><td>SPK_1 / SPK_2</td><td>Speaker 3W 4Ω</td></tr>
+        </tbody>
+      </table>
+      <p class="meta" style="margin-top:8px">Speaker hanya ke SPK_1 dan SPK_2, jangan ke GND. Volume web 0–100 dipetakan ke 0–30.</p>
+    </div>
+    <div>
+      <h3>Pelampung toren</h3>
+      <p>Dipasang di toren/tangki, tidak tersambung ke box. Karena mekanis, status air dan pakan tidak bisa dibaca ESP32, sehingga data <code>waterValveOpen</code> dan <code>feedAvailable</code> di web belum punya sumber.</p>
+    </div>
+  </div>
+
+  <h2>4. Diagram lanjutan: lampu dan pompa <span class="tag later">belum dibeli</span></h2>
+  <p>Pompa sudah dipilih: Victool pompa celup 2000 L/jam 25W (Rp117.900). Arusnya sekitar 0,11A di 220V, jauh di bawah batas kontak relay 10A. Pompa celup harus selalu terendam saat menyala; jangan biarkan menyala kering.</p>
+  <div class="figure">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" role="img" aria-labelledby="d2t d2d">
+    <title id="d2t">Diagram lanjutan lampu 12V dan pompa</title>
+    <desc id="d2d">Jalur 5V masuk ke XL6009 yang dinaikkan ke 12V. Keluaran 12V masuk ke COM relay CH1, NO CH1 ke lampu merah dan warm white, kaki negatif lampu kembali ke GND XL6009. Pompa celup 25W memakai CH2: kabel L listrik AC ke COM, NO ke kabel L pompa, kabel N langsung ke pompa.</desc>
+
+    <!-- XL6009 -->
+    <rect class="box later" x="60" y="60" width="220" height="130" rx="12"/>
+    <text class="t-title" x="76" y="88">Step-up XL6009</text>
+    <text class="t-sub" x="76" y="108">5V → 12V (setel trimpot</text>
+    <text class="t-sub" x="76" y="124">sebelum dipasang)</text>
+    <text class="t-pin" x="76" y="160">IN+  IN−</text>
+    <text class="t-pin" x="268" y="160" text-anchor="end">OUT+ OUT−</text>
+    <path class="wire w5v" d="M90 190 V250"/><text class="t-lbl" x="60" y="270">dari jalur 5V</text>
+    <path class="wire wgnd" d="M130 190 V230"/><text class="t-lbl" x="140" y="236">GND</text>
+
+    <!-- 12V to relay COM -->
+    <path class="wire w12v" d="M220 190 V220 H520"/>
+    <text class="t-bus" x="330" y="212" fill="var(--w-12v)">12V</text>
+
+    <!-- Relay outputs -->
+    <rect class="box" x="520" y="60" width="240" height="260" rx="12"/>
+    <text class="t-title" x="640" y="88" text-anchor="middle">Relay (sisi beban)</text>
+    <text class="t-pin" x="532" y="134">CH1 NO</text>
+    <text class="t-pin" x="532" y="224">CH1 COM</text>
+    <text class="t-pin" x="748" y="264" text-anchor="end">CH2 COM</text>
+    <text class="t-pin" x="748" y="304" text-anchor="end">CH2 NO</text>
+    <text class="t-sub" x="640" y="160" text-anchor="middle">NO: tersambung hanya</text>
+    <text class="t-sub" x="640" y="176" text-anchor="middle">saat relay nyala</text>
+
+    <!-- CH1 NO to lamps -->
+    <path class="wire w12v dash" d="M520 130 H480 V40 H900 V90"/>
+    <rect class="box later" x="860" y="90" width="140" height="70" rx="12"/>
+    <text class="t-title" x="930" y="118" text-anchor="middle">LED merah</text>
+    <text class="t-sub" x="930" y="138" text-anchor="middle">12V 5W</text>
+    <rect class="box later" x="1020" y="90" width="140" height="70" rx="12"/>
+    <text class="t-title" x="1090" y="118" text-anchor="middle">LED warm white</text>
+    <text class="t-sub" x="1090" y="138" text-anchor="middle">12V 5W</text>
+    <path class="wire w12v dash" d="M900 40 H1060 V90"/>
+    <circle class="dot12v" cx="900" cy="40" r="5"/>
+    <!-- lamp negatives back to XL6009 OUT- -->
+    <path class="wire wgnd dash" d="M930 160 V190 H1090 V160"/>
+    <path class="wire wgnd dash" d="M1090 190 H1180 V410 H260 V190"/>
+    <circle class="dotgnd" cx="1090" cy="190" r="5"/>
+    <text class="t-lbl" x="600" y="402" text-anchor="middle">kembali ke OUT− XL6009</text>
+
+    <!-- Pump -->
+    <path class="wire wac dash" d="M760 260 H800"/>
+    <rect class="box later" x="800" y="230" width="190" height="60" rx="12"/>
+    <text class="t-title" x="895" y="256" text-anchor="middle">Listrik AC 220V (L)</text>
+    <text class="t-sub" x="895" y="276" text-anchor="middle">N langsung ke pompa</text>
+    <path class="wire wac dash" d="M760 300 H780 V330 H1040 V300"/>
+    <rect class="box later" x="1000" y="240" width="160" height="60" rx="12"/>
+    <text class="t-title" x="1080" y="266" text-anchor="middle">Pompa celup 25W</text>
+    <text class="t-sub" x="1080" y="286" text-anchor="middle">Victool 2000 L/jam</text>
+    <text class="t-danger" x="40" y="430">Pompa kemungkinan AC 220V (cek label): sambungan hanya di dalam box IP65, dikerjakan orang yang paham listrik.</text>
+  </svg>
+  </div>
+  <p class="caption">Garis putus-putus berarti belum dibeli. Lampu merah dan warm white menyala bersamaan di CH1 (mode lampu web: <code>red-and-warm-white</code>).</p>
+
+  <h2>5. Anggaran daya (jalur 5V)</h2>
+  <table>
+    <thead><tr><th>Beban</th><th>Arus perkiraan</th><th>Catatan</th></tr></thead>
+    <tbody>
+      <tr><td>ESP32-C3 (WiFi aktif)</td><td>±0,35 A puncak</td><td>Lonjakan saat WiFi mengirim</td></tr>
+      <tr><td>Relay, 2 coil nyala</td><td>±0,15 A</td><td>±70 mA per channel</td></tr>
+      <tr><td>DFPlayer + speaker 3W</td><td>±0,8 A puncak</td><td>Pada volume tinggi; elco meredam lonjakan</td></tr>
+      <tr><td>SHT30</td><td>&lt; 1 mA</td><td>Dari 3V3 ESP</td></tr>
+      <tr><td><strong>Total tanpa lampu</strong></td><td><strong>±1,3 A</strong></td><td>Adaptor 5V 2A cukup</td></tr>
+      <tr><td>Lampu 2×5W via XL6009 <span class="tag later">menyusul</span></td><td>±2,3 A dari 5V</td><td>10W ÷ 5V ÷ efisiensi ±0,87</td></tr>
+      <tr><td><strong>Total dengan lampu</strong></td><td><strong>±3,6 A</strong></td><td>Pakai adaptor 5V 4A</td></tr>
+    </tbody>
+  </table>
+
+  <h2>6. Urutan merakit dan menguji</h2>
+  <ol>
+    <li>Uji tiap modul di breadboard dulu dengan daya USB: SHT30 (scan I2C harus menemukan <code>0x44</code>), relay (klik per channel), DFPlayer (putar <code>0001.mp3</code>).</li>
+    <li>Ukur keluaran adaptor dengan multimeter: 5,0–5,2V.</li>
+    <li>Solder jalur 5V dan GND di PCB lubang 7x9 cm dulu, cek tidak ada hubung singkat (multimeter mode continuity antara 5V dan GND harus <em>tidak</em> berbunyi).</li>
+    <li>Pasang ESP32-C3 pakai header perempuan agar bisa dicabut, lalu sambung SHT30 dan pull-up.</li>
+    <li>Sambung relay dan DFPlayer, termasuk elco 1000µF dengan kaki minus ke GND.</li>
+    <li>Nyalakan dari adaptor tanpa USB, uji semua fungsi dari website.</li>
+    <li>Pindahkan ke box IP65. Kabel probe SHT30 dan speaker keluar lewat cable gland.</li>
+  </ol>
+
+  <h2>7. Catatan penting</h2>
+  <div class="note danger">
+    <strong>Keamanan</strong>
+    Kabel silicone AWG 28 hanya untuk sinyal dan daya kecil. Jangan dipakai untuk 220V atau arus lampu. Bila pompa memakai 220V, semua sambungan berada di dalam box IP65, memakai kabel outdoor, dan dipasang orang yang paham listrik. Lepas adaptor dari listrik sebelum menyolder atau mengubah kabel.
+  </div>
+  <ul>
+    <li><strong>Relay tidak mau mati?</strong> Beberapa modul relay 5V tidak membaca 3,3V sebagai HIGH. Lepas jumper JD-VCC: VCC ke 3V3 ESP, JD-VCC ke 5V.</li>
+    <li><strong>DFPlayer berbunyi "klik" saat boot:</strong> ESP mengirim log boot lewat GPIO21. Normal, tidak merusak.</li>
+    <li><strong>Serial:</strong> pakai <code>Serial1.begin(9600, SERIAL_8N1, 20, 21)</code> untuk DFPlayer; <code>Serial</code> tetap lewat USB.</li>
+    <li><strong>Isi PCB 7x9 cm</strong> <span class="tag done">sudah dibeli</span>: ESP32-C3 di header perempuan, DFPlayer, elco 1000µF, 2 pull-up 4,7k, dan terminal/header untuk SHT30, relay, speaker, serta input 5V. Relay 4ch dan XL6009 dipasang terpisah di dasar box, lalu disambung ke PCB dengan kabel.</li>
+    <li><strong>Pembacaan SHT30 aneh:</strong> cek pull-up. Jika probe sudah punya pull-up, resistor 4,7k tambahan boleh dilepas.</li>
+  </ul>
+
+  <footer>
+    Sumber: Google Sheet "Daftar Alat IoT Smart Poultry System" per 01/12/2026 dan catatan Obsidian Knowledge-SmartPoultry. Pembagian pin masih usulan dan bisa diubah tim.
+  </footer>
+</main>
+</body>
+</html>
