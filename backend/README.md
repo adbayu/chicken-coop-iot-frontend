@@ -8,22 +8,21 @@ endpoint telemetri ESP32-C3, dashboard pengguna, kontrol pompa air, lampu, dan m
 
 ## Jalankan
 
-Butuh Node.js 24+ dan Docker (untuk MySQL lokal).
+Butuh Node.js 24+ dan Docker untuk MySQL lokal. Salin `.env.example` ke `.env`, isi sandi MySQL, dan set `ADMIN_EMAIL=admin@kandang.test` sebelum menjalankan perintah dari folder `backend/`.
 
 ```
-npm install
+npm ci
 docker compose up -d                      # MySQL 8.4 di 127.0.0.1:3306, database smart_poultry + smart_poultry_test
-ADMIN_EMAIL=admin@kandang.test ADMIN_NAME="Admin" npm run seed:admin   # sandi acak -> data/admin-credentials.txt
 npm run build                             # tsc -> dist/ (wajib sebelum start/seed)
+npm run seed:admin                       # sandi acak -> data/admin-credentials.txt
 npm start                                 # http://127.0.0.1:3000
-npm test                                  # 13 test; memakai smart_poultry_test (isinya dikosongkan)
+npm test                                  # memakai smart_poultry_test (isinya dikosongkan)
 ```
 
-Salin `.env.example` ke `.env` dan isi sandi sebelum `docker compose up`. Tabel dibuat otomatis
-saat server start (`src/schema.sql`).
+Tabel dibuat otomatis saat server mulai (`src/schema.sql`). Lihat [panduan integrasi ESP32](../docs/iot-backend.md) untuk mendaftarkan perangkat dan menyiapkan firmware.
 
 Server juga menyajikan frontend hasil build dari `../dist` (jalankan `npm run build` di folder induk)
-(`http://127.0.0.1:3000/landing.html`), jadi cookie sesi satu origin.
+(`http://127.0.0.1:3000/`), jadi cookie sesi satu origin.
 
 | Env | Default | Keterangan |
 |---|---|---|
@@ -39,6 +38,7 @@ Server juga menyajikan frontend hasil build dari `../dist` (jalankan `npm run bu
 
 - `NODE_ENV=production` (cookie `Secure` + HSTS), wajib HTTPS.
 - `TRUST_PROXY=true` di belakang reverse proxy, agar rate limit memakai IP asli.
+- Teruskan header `Host` publik dan sajikan halaman serta `/api/v1` dari origin HTTPS yang sama. Verifikasi login setelah deploy.
 - `DB_ALLOW_PUBLIC_KEY` jangan `true`; DB di host lain harus lewat TLS.
 - Build: `npm ci && npm run build` di folder induk dan di `backend/`; start: `npm start` dari `backend/`.
 

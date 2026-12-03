@@ -1,3 +1,6 @@
+@import "../tokens.css";
+@import "../auth.css";
+
 /* ==========================================================================
    Panel Admin — arah visual "Blueprint"
    Kanvas cream dengan grid teknik, kartu bersudut tegas, tipografi rapat,
@@ -1787,10 +1790,6 @@ a { color: inherit; text-decoration: none; }
 .tag--admin { color: var(--violet); background: var(--violet-tint); }
 .tag--user { color: var(--info-fg); background: var(--info-bg); }
 
-/* ---------- gate (tidak dipakai, disisakan untuk kompatibilitas) ---------- */
-
-.gate { display: grid; place-items: center; min-height: 100vh; padding: 22px; }
-
 /* ---------- bottom bar (HP) ---------- */
 
 .bottombar { display: none; }
@@ -2954,5 +2953,34 @@ a { color: inherit; text-decoration: none; }
 }
 
 /* ---------- masuk & status akses ---------- */
-.gate .card { width: min(100%, 420px); }
-.gate .form-grid { grid-template-columns: 1fr; }
+.auth-screen {
+  --pine: var(--ds-primary-text);
+  --user-pine: var(--pine);
+  --user-paper: var(--ds-canvas);
+  --user-surface: var(--ds-surface);
+  --user-ink: var(--ds-ink);
+  --user-muted: var(--ds-muted);
+  --user-line: var(--ds-line);
+  --line-soft: var(--ds-line-soft);
+  --surface-muted: var(--ds-surface-2);
+  --surface-hover: var(--ds-surface-3);
+  --field-bg: var(--ds-surface);
+  --on-primary: var(--ds-on-primary);
+  --active-pill-bg: var(--ds-ok-bg);
+  --scroll-reveal-easing: cubic-bezier(.2, .75, .25, 1);
+}
+
+.auth-screen .icon { stroke-width: 2; }
+
+.auth-screen :focus-visible {
+  outline: 2px solid var(--ds-primary-2);
+  outline-offset: 2px;
+}
+
+.auth-status .auth-intro {
+  display: block;
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
+.auth-message { min-height: 16px; color: var(--ds-bad-fg); font-size: 11px; }

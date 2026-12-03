@@ -38,11 +38,12 @@ function contrast(a: string, b: string) {
 }
 
 test('landing page ada dan memuat logo Smart Poultry', async () => {
-  // Markup landing dipindah dari landing.html ke src/landing-markup.ts,
+  // Markup landing dipindah dari landing.html ke src/react/public/Landing.tsx,
   // jadi test membaca keduanya: kerangka + markup.
-  const html = renderPage('landing') + (await read('src/landing-markup.ts'));
+  const html = renderPage() + (await read('src/react/routes.ts')) + (await read('src/react/public/Landing.tsx'));
 
   assert.match(html, /<title>Smart Poultry/);
+  assert.match(html, /landing: { title: 'Smart Poultry/);
   assert.match(html, /logo-smart-poultry-mark-256\.png/);
   // logo di header/footer dekoratif (link sudah berlabel), jadi alt="" adalah praktik benar
   assert.match(html, /aria-label="Smart Poultry, ke beranda"/);
@@ -69,7 +70,7 @@ test('landing memakai tujuh warna palet resmi lewat token bersama', async () => 
   assert.equal(token(root, 'text'), 'var(--ds-ink)');
 
   // Arah "control room": default malam (kanvas gelap, bukan krem).
-  assert.match(renderPage('landing'), /<html[^>]*data-theme="malam"/);
+  assert.match(await read('src/react/routes.ts'), /landing: {[^}]*theme: 'malam'/);
   const night = block(tokens, 'html[data-color-mode="dark"]');
   assert.notEqual(token(night, 'ds-canvas').toUpperCase(), PALETTE.cream);
   assert.ok(luminance(token(night, 'ds-surface')) > luminance(token(night, 'ds-canvas')), 'surface harus lebih terang dari canvas');
@@ -110,15 +111,16 @@ test('landing punya kontras teks yang memadai di kanvas gelap', async () => {
 
 test('landing mengarahkan ke halaman login dan pendaftaran', async () => {
   // Tautan CTA ada di markup, bukan di kerangka landing.html.
-  const html = await read('src/landing-markup.ts');
-  assert.match(html, /href="\.\/index\.html#\/login"/);
-  assert.match(html, /href="\.\/index\.html#\/signup"/);
-  assert.match(html, /href="\.\/admin\.html"/);
+  const html = await read('src/react/public/Landing.tsx');
+  assert.match(html, /href="\/login"/);
+  assert.match(html, /href="\/signup"/);
+  assert.match(html, /href="\/admin"/);
+  assert.doesNotMatch(html, /\.html/);
 });
 
 test('landing tetap terbaca tanpa JavaScript (progressive enhancement)', async () => {
   const css = await read('src/landing.css');
-  const js = await read('src/landing.ts');
+  const js = await read('src/react/public/landing-logic.ts');
 
   // konten tidak boleh disembunyikan lewat CSS dasar
   const reveal = block(css, '.reveal');
@@ -134,9 +136,7 @@ test('landing tetap terbaca tanpa JavaScript (progressive enhancement)', async (
 });
 
 test('panel login menyediakan jalan kembali ke landing', async () => {
-  const main = await read('src/main.ts');
-  assert.match(main, /href="\.\/landing\.html"/);
-  assert.match(main, /Kembali ke beranda/);
-  // brand di halaman auth mengarah ke landing, bukan ke rute login
-  assert.match(main, /class="auth-brand-link" href="\.\/landing\.html"/);
+  const auth = await read('src/react/user/Auth.tsx');
+  assert.match(auth, /Kembali ke beranda/);
+  assert.ok(auth.includes(`className="auth-brand-link" href="/"`));
 });

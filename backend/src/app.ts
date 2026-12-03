@@ -2,12 +2,16 @@ import Fastify, { type FastifyError, type FastifyReply, type FastifyRequest, typ
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { fail, type Db } from './db.js';
 import type {} from './types.js';
 import authRoutes from './routes/auth.js';
 import adminRoutes from './routes/admin.js';
 import coopRoutes from './routes/coop.js';
 import deviceRoutes from './routes/device.js';
+
+// URL halaman aplikasi React (tanpa .html); *.html lama dialihkan oleh klien.
+const PAGE_URLS = ['/login', '/signup', '/app', '/app/*', '/admin', '/admin/*', '/kandang', '/telur', '/landing.html', '/admin.html', '/kandang.html', '/eggs.html'];
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -64,9 +68,12 @@ export function buildApp({ db, frontendDir = null, secureCookies = false, logger
     cacheControl: false,
     // berkas di assets/ bernama dengan hash isi, aman di-cache selamanya; sisanya selalu divalidasi ulang
     setHeaders: (reply, path) => {
-      const hashed = /[\\/]dist[\\/]assets[\\/]/.test(path);
+      const hashed = path.startsWith(join(frontendDir, 'assets') + sep);
       reply.header('cache-control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
     },
+  });
+  if (frontendDir && existsSync(frontendDir)) app.after(() => {
+    for (const url of PAGE_URLS) app.get(url, (_request, reply) => reply.sendFile('index.html'));
   });
   return app;
 }

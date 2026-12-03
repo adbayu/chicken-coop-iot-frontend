@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { api, MUSIC_TRACKS, type Dashboard, type User } from '../../api.ts';
+import { parseVolume, type ControlKey, type getDashboardModel, type toChartSeries } from '../../state.ts';
+import { Empty, Icon, Lottie, SectionHeading, StatePill } from './ui.tsx';
+
+type Model = ReturnType<typeof getDashboardModel>;
+type Series = ReturnType<typeof toChartSeries>;
+const on = (label: string) => label === 'Menyala';
+
+function Environment({ model, caption }: { model: Model; caption: string }) {
+  return <div className="environment-main">
+    <div className="environment-temperature"><span className="environment-kicker"><Icon name="activity" /> Suhu kandang</span><div className="environment-reading"><strong>{model.temperatureC}</strong><small>°C</small></div><p>{caption}</p></div>
+    <div className="environment-divider" aria-hidden="true" />
+    <div className="environment-humidity"><span className="environment-humidity-icon"><Icon name="water" /></span><div><small>Kelembapan</small><strong>{model.humidityPercent}%</strong><small>Udara kandang</small></div></div>
+  </div>;
+}
+
+function Status({ icon, title, label, active = on(label) }: { icon: string; title: string; label: string; active?: boolean }) {
+  return <div className="environment-status"><span className="module-icon"><Icon name={icon} /></span><div><small>{title}</small><StatePill label={label} active={active} /></div></div>;
+}
+
+export function Home({ model }: { model: Model }) {
+  return <div className="page-stack home-dashboard">
+    <section className="coop-hero">
+      <div className="coop-hero-art"><img className="coop-hero-photo" src="/src/assets/commons/red-hens-coop.jpg" alt="Ayam Rhode Island Red berkumpul di dalam kandang" width="1400" height="1246" fetchPriority="high" /></div>
+      <div className="coop-hero-copy"><p className="eyebrow">Selamat datang, {model.displayName}</p><h2>Kondisi kandang hari ini</h2><p>{model.coopName} · suhu, kelembapan, dan perangkat.</p><div className="coop-hero-actions"><div className="coop-connection-status"><StatePill label={model.connectionLabel} active={model.online} /></div><Link className="primary-button coop-hero-link" to="/app/monitor">Monitoring <Icon name="arrow" /></Link></div></div>
+      <div className="coop-flock-count"><span>Jumlah ayam</span><strong>{model.flockCount}</strong><small>ekor</small></div>
+    </section>
+    <section className="environment-masthead" aria-label="Ringkasan lingkungan kandang">
+      <Environment model={model} caption="Suhu udara" />
+      <div className="environment-statuses"><Status icon="water" title="Pompa air" label={model.pumpLabel} /><Status icon="light" title="Lampu" label={model.lightingLabel} /></div>
+    </section>
+    <section className="quick-access-section"><SectionHeading title="Akses kandang" detail="Pilih menu yang ingin dibuka." />
+      <div className="quick-menu-grid">
+        <Link className="quick-menu-tile" to="/app/monitor"><span className="quick-menu-icon"><Icon name="activity" /></span><span className="quick-menu-copy"><strong>Monitoring</strong><small>Suhu dan kelembapan</small></span></Link>
+        <Link className="quick-menu-tile" to="/app/controls"><span className="quick-menu-icon"><Icon name="sliders" /></span><span className="quick-menu-copy"><strong>Kontrol</strong><small>Pompa, lampu, dan musik</small></span></Link>
+        <Link className="quick-menu-tile quick-menu-camera" to="/app/camera"><img className="quick-menu-photo" src="/src/assets/commons/red-hens-coop.jpg" alt="" aria-hidden="true" /><span className="quick-menu-copy"><strong>Kamera</strong><small>Belum tersedia</small></span></Link>
+        <Link className="quick-menu-tile" to="/app/notifications"><span className="quick-menu-icon"><Icon name="bell" /></span><span className="quick-menu-copy"><strong>Notifikasi</strong><small>Belum tersedia</small></span></Link>
+      </div>
+    </section>
+  </div>;
+}
+
+function Trend({ title, series, unit, color }: { title: string; series: Series; unit: string; color: string }) {
+  const { values, labels } = series;
+  if (!values.length) return <article className="trend-card"><div className="trend-card-head"><div><h3>{title}</h3><p>Belum ada pembacaan dalam 30 menit terakhir.</p></div><span className="trend-unit">{unit}</span></div></article>;
+  const width = 560, height = 148, padding = 16;
+  const min = Math.min(...values);
+  const range = Math.max(...values) - min || 1;
+  const points = values.map((value, i) => [padding + (i * (width - padding * 2)) / Math.max(values.length - 1, 1), height - padding - ((value - min) / range) * (height - padding * 2)]);
+  return <article className="trend-card"><div className="trend-card-head"><div><h3>{title}</h3><p>30 menit terakhir</p></div><span className="trend-unit">{unit}</span></div>
+    <svg className="trend-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Grafik ${title}`}>
+      {[40, 78, height - padding].map((y) => <line key={y} x1={padding} y1={y} x2={width - padding} y2={y} className="chart-gridline" />)}
+      <polyline points={points.map((p) => p.join(',')).join(' ')} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      {points.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="4" fill="var(--surface)" stroke={color} strokeWidth="2"><title>{`${labels[i]}: ${values[i]} ${unit}`}</title></circle>)}
+    </svg>
+    <div className="trend-axis"><span>{labels[0]}</span><span>{labels.at(-1)}</span></div>
+  </article>;
+}
+
+export function Monitor({ model, temperature, humidity }: { model: Model; temperature: Series; humidity: Series }) {
+  return <div className="page-stack monitor-dashboard">
+    <section className="environment-masthead monitor-environment" aria-label="Ringkasan sensor kandang">
+      <Environment model={model} caption={model.coopName} />
+      <div className="environment-statuses"><Status icon="activity" title="Koneksi" label={model.connectionLabel} active={model.online} /><Status icon="water" title="Pompa air" label={model.pumpLabel} /></div>
+    </section>
+    <section className="monitor-trend-section"><SectionHeading title="Tren lingkungan kandang" detail="Pembacaan sensor selama 30 menit terakhir." />
+      <div className="trend-grid"><Trend title="Suhu udara" series={temperature} unit="°C" color="var(--ds-data-temp)" /><Trend title="Kelembapan udara" series={humidity} unit="%" color="var(--ds-data-humidity)" /></div>
+    </section>
+    <section className="surface-card monitor-summary"><SectionHeading title="Perangkat kandang" detail="Status terakhir yang dilaporkan perangkat." />
+      <div className="device-status-list monitor-device-list">
+        <div className="device-status-row"><span className="module-icon"><Icon name="light" /></span><div><strong>Lampu kandang</strong><small>Relay lampu</small></div><StatePill label={model.lightingLabel} active={on(model.lightingLabel)} /></div>
+        <div className="device-status-row"><span className="module-icon"><Icon name="music" /></span><div><strong>Musik kandang</strong><small>Volume {model.musicVolume === null ? '—' : `${model.musicVolume}%`}</small></div><StatePill label={model.musicLabel} active={on(model.musicLabel)} /></div>
+      </div>
+    </section>
+  </div>;
+}
+
+export type RunCommand = (key: ControlKey, body: { on: boolean; volume?: number; track?: number }) => void;
+
+export function Controls({ model, actuators, pending, run, notify }: {
+  model: Model; actuators: Dashboard['actuators']; pending: ReadonlySet<ControlKey>; run: RunCommand; notify: (text: string) => void;
+}) {
+  const { waterPump, lighting, music } = actuators;
+  const volumeInput = useRef<HTMLInputElement>(null);
+  // laporan baru dari perangkat tidak boleh menimpa angka yang sedang diketik
+  useEffect(() => {
+    const input = volumeInput.current;
+    if (input && document.activeElement !== input) input.value = String(music.volume ?? 50);
+  }, [music.volume]);
+
+  const sendVolume = (event: FormEvent) => {
+    event.preventDefault();
+    const input = volumeInput.current;
+    if (!input?.reportValidity()) return;
+    try {
+      const volume = parseVolume(input.value);
+      input.blur();
+      run('music', { on: music.on, volume });
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const button = (key: ControlKey, label: string, tone: string, active: boolean) => {
+    const busy = pending.has(key);
+    return <button className={`action-button ${tone}${active ? ' is-active' : ''}`} type="button" aria-label={label} aria-pressed={active} aria-busy={busy} disabled={busy} onClick={() => run(key, { on: !active })}>
+      <span>{label}</span><span className="button-state">{busy ? 'Menunggu perangkat…' : active ? 'Matikan' : 'Nyalakan'}</span>
+    </button>;
+  };
+
+  return <div className="page-stack">
+    <figure className="controls-scene-strip"><img src="/src/assets/stitch/coop-controls.jpg" alt="Ilustrasi kandang ayam dengan tenggeran dan tempat pakan" /><figcaption>{model.coopName} · {model.connectionLabel}</figcaption></figure>
+    <div className="control-grid">
+      <article className="surface-card control-card"><div className="control-card-head"><span className="control-icon water-icon"><Lottie name="droplet" active={waterPump.on} fallback="water" /></span><span className="control-kicker">Air minum</span></div><h2>Pompa air</h2><p className="control-description">Nyalakan atau matikan pompa air.</p>
+        <div className="control-state-line"><span>Status pompa</span><strong>{model.pumpLabel}</strong></div>
+        {button('waterPump', 'Pompa air', 'action-water', waterPump.on)}
+      </article>
+      <article className="surface-card control-card"><div className="control-card-head"><span className="control-icon light-icon"><Lottie name="bulb" active={lighting.on} fallback="light" /></span><span className="control-kicker">Pencahayaan</span></div><h2>Lampu kandang</h2><p className="control-description">Nyalakan atau matikan lampu kandang.</p>
+        <div className="control-state-line"><span>Status lampu</span><strong>{model.lightingLabel}</strong></div>
+        {button('lighting', 'Lampu kandang', 'action-neutral', lighting.on)}
+      </article>
+      <article className="surface-card control-card music-control-card"><div className="control-card-head"><span className="control-icon music-icon"><Lottie name="music" active={music.on} fallback="music" /></span><span className="control-kicker">Audio</span></div><h2>Musik kandang</h2><p className="control-description">Atur pemutar dan volume musik.</p>
+        <div className="control-state-line"><span>Status musik</span><strong>{model.musicLabel}</strong></div>
+        {button('music', 'Musik kandang', 'action-neutral', music.on)}
+        <div className="volume-form"><label htmlFor="music-track">Lagu</label><div className="volume-row"><select id="music-track" value={music.track ?? 1} disabled={pending.has('music')} onChange={(e) => run('music', { on: music.on, track: Number(e.target.value) })}>{MUSIC_TRACKS.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}</select></div></div>
+        <form className="volume-form" id="volume-form" onSubmit={sendVolume}><label htmlFor="music-volume">Volume (%)</label><div className="volume-row"><input ref={volumeInput} id="music-volume" name="volume" type="number" inputMode="numeric" min={0} max={100} step={1} defaultValue={music.volume ?? 50} required /><button className="small-action" type="submit" disabled={pending.has('music')}>Kirim volume</button></div></form>
+      </article>
+    </div>
+  </div>;
+}
+
+export function Camera() {
+  return <div className="page-stack"><section className="surface-card camera-view-card"><SectionHeading title="Kamera kandang" detail="Area kandang." /><Empty icon="camera" title="Kamera belum tersedia" detail="Belum ada kamera yang terhubung ke sistem." /></section></div>;
+}
+
+export function Notifications() {
+  return <div className="page-stack"><section className="surface-card notifications-card"><SectionHeading title="Pemberitahuan kandang" detail="Peringatan dari kandang." /><Empty icon="bell" title="Belum tersedia" detail="Pemberitahuan otomatis belum diaktifkan di server." /></section></div>;
+}
+
+export function Profile({ user, onSaved, onLogout }: { user: User; onSaved: (user: User) => void; onLogout: () => void }) {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    setBusy(true);
+    setMessage('Memproses…');
+    try {
+      const result = await api.updateMe({ name: String(data.get('name')).trim(), phone: String(data.get('phone')).trim() });
+      setMessage('');
+      onSaved(result.user);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    }
+    setBusy(false);
+  };
+  return <div className="page-stack">
+    <section className="profile-summary surface-card"><span className="profile-avatar" aria-hidden="true">{(user.name || 'P').slice(0, 1).toUpperCase()}</span><div><p className="eyebrow">Akun pengguna</p><h2>{user.name}</h2><p>{user.email}</p></div><span className="role-pill">{user.role === 'admin' ? 'Admin' : 'Pengguna'}</span></section>
+    <section className="surface-card profile-form-card"><SectionHeading title="Informasi profil" detail="Perbarui data akun pengguna." />
+      <form id="profile-form" className="profile-form" onSubmit={submit}>
+        <div className="form-field"><label htmlFor="profile-name">Nama</label><input id="profile-name" name="name" type="text" maxLength={80} defaultValue={user.name} required /></div>
+        <div className="form-field"><label htmlFor="profile-email">Email</label><input id="profile-email" name="email" type="email" value={user.email} readOnly /></div>
+        <div className="form-field"><label htmlFor="profile-phone">Nomor telepon</label><input id="profile-phone" name="phone" type="tel" maxLength={30} defaultValue={user.phone} /></div>
+        <p className="form-message" role="status" aria-live="polite">{message}</p>
+        <div className="form-actions"><button className="primary-button" type="submit" disabled={busy}>Simpan profil</button><button className="secondary-button" type="button" onClick={onLogout}>Keluar akun</button></div>
+      </form>
+    </section>
+  </div>;
+}

@@ -1,59 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { renderHomeDashboard } from '../src/home-dashboard.ts';
-import type { HomeDashboardModel, RenderHelpers } from '../src/ui-types.ts';
+import { areaFor, legacyTarget } from '../src/react/routes.ts';
 
-const model: HomeDashboardModel = {
-  displayName: '<script>bad()</script>',
-  coopName: 'Kandang A',
-  connectionLabel: 'Perangkat belum terhubung',
-  online: false,
-  flockCount: '12',
-  temperatureC: '28.4',
-  humidityPercent: '67.0',
-  pumpLabel: 'Mati',
-  lightingLabel: 'Menyala',
-  musicLabel: 'Mati',
-  musicVolume: 45,
-};
-
-const helpers: Pick<RenderHelpers, 'icon' | 'sectionHeading' | 'statePill' | 'escapeHTML'> = {
-  icon: (name) => `<svg data-icon="${name}"></svg>`,
-  sectionHeading: (title, detail, action = '') => `<header><h2>${title}</h2><p>${detail}</p>${action}</header>`,
-  statePill: (label, tone) => `<span class="pill ${tone}">${label}</span>`,
-  escapeHTML: (value) => String(value).replace(/[&<>"']/g, (character) => (({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }) as Record<string, string>)[character]!),
-};
-
-test('home dashboard renders the coop scene and only existing monitoring data', () => {
-  const html = renderHomeDashboard(model, helpers);
-  assert.match(html, /src="\.\/src\/assets\/commons\/red-hens-coop\.jpg"/);
-  assert.match(html, /alt="Ayam Rhode Island Red berkumpul di dalam kandang"/);
-  assert.doesNotMatch(html, /src="\.\/src\/coop-scene\.svg"/);
-  assert.match(html, /class="environment-masthead"/);
-  assert.match(html, /class="quick-menu-grid"/);
-  assert.match(html, /class="coop-hero-actions"/);
-  assert.match(html, /Jumlah ayam/);
-  assert.match(html, /12/);
-  assert.match(html, /28\.4/);
-  assert.match(html, /67/);
-  assert.match(html, /Pompa air/);
-  assert.match(html, /Perangkat belum terhubung/);
-  assert.doesNotMatch(html, /pakan|valve/i);
-  assert.doesNotMatch(html, /home-device-card|notification-preview|Notifikasi terbaru|Status lampu dan musik/);
-  assert.doesNotMatch(html, /class="home-metric-grid"/);
-  assert.doesNotMatch(html, /<script>bad\(\)<\/script>/);
-  assert.doesNotMatch(html, /Berat|Debit|YOLO|Riwayat/i);
+// node --test tidak memuat .tsx: periksa sumbernya
+test('beranda dan monitoring memakai struktur yang sama tanpa data karangan', async () => {
+  const text = await readFile(new URL('../src/react/user/pages.tsx', import.meta.url), 'utf8');
+  for (const expected of ['environment-masthead', 'quick-menu-grid', 'coop-hero-actions', 'monitor-environment', 'red-hens-coop.jpg']) assert.ok(text.includes(expected), expected);
+  assert.doesNotMatch(text, /valve|YOLO|Debit|dangerouslySetInnerHTML/i);
 });
 
-test('home dashboard keeps quick routes and a safe profile greeting', () => {
-  const html = renderHomeDashboard(model, helpers);
-  assert.match(html, /class="quick-menu-tile" href="#\/monitor" data-page="monitor"/);
-  assert.match(html, /class="quick-menu-tile" href="#\/controls" data-page="controls"/);
-  assert.match(html, /class="quick-menu-tile(?: quick-menu-camera)?" href="#\/camera" data-page="camera"/);
-  assert.match(html, /class="quick-menu-tile" href="#\/notifications" data-page="notifications"/);
-  assert.match(html, /&lt;script&gt;bad\(\)&lt;\/script&gt;/);
-  assert.match(html, /Belum tersedia/);
+test('alamat bersih tanpa .html dan alamat lama dialihkan', () => {
+  assert.equal(areaFor('/'), 'landing');
+  assert.equal(areaFor('/app/monitor'), 'user');
+  assert.equal(areaFor('/admin/users'), 'admin');
+  assert.equal(legacyTarget('/index.html', '#/login'), '/login');
+  assert.equal(legacyTarget('/index.html', '#/monitor'), '/app/monitor');
+  assert.equal(legacyTarget('/admin.html', ''), '/admin');
+  assert.equal(legacyTarget('/landing.html', ''), '/');
+  assert.equal(legacyTarget('/app', ''), null);
 });
 
 test('home hero photograph is bundled with a local usage credit', async () => {
