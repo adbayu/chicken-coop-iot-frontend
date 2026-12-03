@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { renderPage } from '../scripts/pages.ts';
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 
@@ -39,7 +40,7 @@ function contrast(a: string, b: string) {
 test('landing page ada dan memuat logo Smart Poultry', async () => {
   // Markup landing dipindah dari landing.html ke src/landing-markup.ts,
   // jadi test membaca keduanya: kerangka + markup.
-  const html = (await read('landing.html')) + (await read('src/landing-markup.ts'));
+  const html = renderPage('landing') + (await read('src/landing-markup.ts'));
 
   assert.match(html, /<title>Smart Poultry/);
   assert.match(html, /logo-smart-poultry-mark-256\.png/);
@@ -68,7 +69,7 @@ test('landing memakai tujuh warna palet resmi lewat token bersama', async () => 
   assert.equal(token(root, 'text'), 'var(--ds-ink)');
 
   // Arah "control room": default malam (kanvas gelap, bukan krem).
-  assert.match(await read('landing.html'), /<html[^>]*data-theme="malam"/);
+  assert.match(renderPage('landing'), /<html[^>]*data-theme="malam"/);
   const night = block(tokens, 'html[data-color-mode="dark"]');
   assert.notEqual(token(night, 'ds-canvas').toUpperCase(), PALETTE.cream);
   assert.ok(luminance(token(night, 'ds-surface')) > luminance(token(night, 'ds-canvas')), 'surface harus lebih terang dari canvas');

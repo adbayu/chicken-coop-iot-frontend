@@ -1,8 +1,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildApp } from '../src/app.mjs';
-import { openDb, truncateAll } from '../src/db.mjs';
-import { createUser } from '../src/auth.mjs';
+import { buildApp } from '../src/app.js';
+import { openDb, truncateAll } from '../src/db.js';
+import { createUser } from '../src/auth.js';
+import type { Response as InjectResponse } from 'light-my-request';
+
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+type Cookies = Record<string, string>;
+type Call = (method: Method, url: string, payload?: object) => Promise<InjectResponse>;
 
 const PW = 'kata-sandi-uji-1';
 if (!process.env.DATABASE_URL_TEST) throw new Error('Set DATABASE_URL_TEST (database khusus test; isinya dikosongkan)');
@@ -13,27 +18,29 @@ async function setup() {
   await truncateAll(db);
   const app = buildApp({ db });
   await createUser(db, { name: 'Admin', email: 'admin@kandang.test', password: PW, role: 'admin' });
-  const login = async (email, password = PW) => {
+  const login = async (email: string, password = PW) => {
     const res = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { email, password } });
-    return { res, cookies: { sp_session: res.cookies.find((c) => c.name === 'sp_session')?.value } };
+    return { res, cookies: { sp_session: res.cookies.find((c) => c.name === 'sp_session')?.value ?? '' } as Cookies };
   };
   const admin = (await login('admin@kandang.test')).cookies;
-  const as = (cookies) => (method, url, payload) => app.inject({ method, url, payload, cookies });
-  const device = (key) => (method, url, payload) => app.inject({ method, url, payload, headers: { authorization: `Bearer ${key}` } });
+  const as = (cookies: Cookies): Call => (method, url, payload) => app.inject({ method, url, payload, cookies });
+  const device = (key: string): Call => (method, url, payload) => app.inject({ method, url, payload, headers: { authorization: `Bearer ${key}` } });
   return { db, app, login, admin: as(admin), as, device };
 }
 
-async function coopWithDevice(t) {
+type Ctx = Awaited<ReturnType<typeof setup>>;
+
+async function coopWithDevice(t: Ctx) {
   const coop = (await t.admin('POST', '/api/v1/admin/coops', { name: 'Kandang Utama', flockCount: 12 })).json().coop;
   const created = (await t.admin('POST', '/api/v1/admin/devices', { coopId: coop.id, name: 'ESP32-C3' })).json();
   return { coop, esp: t.device(created.apiKey), deviceId: created.device.id };
 }
 
-async function registerUser(t, email = 'rani@kandang.test') {
+async function registerUser(t: Ctx, email = 'rani@kandang.test') {
   const res = await t.app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { name: 'Rani', email, password: PW } });
   assert.equal(res.statusCode, 201);
   const user = res.json().user;
-  return { user, req: t.as({ sp_session: res.cookies.find((c) => c.name === 'sp_session').value }) };
+  return { user, req: t.as({ sp_session: res.cookies.find((c) => c.name === 'sp_session')!.value }) };
 }
 
 test('register selalu pengguna, sandi di-hash, cookie HttpOnly', async () => {
@@ -43,10 +50,11 @@ test('register selalu pengguna, sandi di-hash, cookie HttpOnly', async () => {
   assert.equal(res.json().user.role, 'pengguna');
   assert.equal(res.json().user.email, 'x@kandang.test');
   const cookie = res.cookies.find((c) => c.name === 'sp_session');
+  assert.ok(cookie);
   assert.equal(cookie.httpOnly, true);
   assert.equal(cookie.sameSite, 'Lax');
-  const row = await t.db.prepare('SELECT password_hash FROM users WHERE email = ?').get('x@kandang.test');
-  assert.match(row.password_hash, /^scrypt\$/);
+  const row = await t.db.prepare('SELECT password_hash FROM users WHERE email = ?').get<{ password_hash: string }>('x@kandang.test');
+  assert.match(row!.password_hash, /^scrypt\$/);
   const dup = await t.app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { name: 'X', email: 'x@kandang.test', password: PW } });
   assert.equal(dup.statusCode, 409);
   const short = await t.app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { name: 'Y', email: 'y@kandang.test', password: '123' } });
@@ -77,7 +85,7 @@ test('pengguna hanya melihat kandang yang ditautkan', async () => {
   assert.equal(dash.statusCode, 200);
   assert.equal(dash.json().telemetry, null);
   assert.equal(dash.json().connection.online, false);
-  assert.deepEqual((await req('GET', '/api/v1/auth/me')).json().coops.map((c) => c.id), [coop.id]);
+  assert.deepEqual((await req('GET', '/api/v1/auth/me')).json().coops.map((c: { id: string }) => c.id), [coop.id]);
 });
 
 test('ESP: key salah 401; telemetri masuk ke dashboard', async () => {
@@ -124,7 +132,7 @@ test('alur perintah: pengguna -> pending -> sent -> done', async () => {
   assert.equal((await req('GET', `/api/v1/commands/${id}`)).json().command.status, 'done');
   assert.equal((await esp('POST', `/api/v1/device/commands/${id}/ack`, { ok: true })).statusCode, 409);
   const log = (await t.admin('GET', '/api/v1/admin/audit-log')).json().entries;
-  assert.ok(log.some((e) => e.action === 'actuator_command' && e.detail.commandId === id));
+  assert.ok(log.some((e: { action: string; detail: { commandId?: number } }) => e.action === 'actuator_command' && e.detail.commandId === id));
 });
 
 test('perintah kedaluwarsa tidak dikirim ke ESP', async () => {
@@ -174,7 +182,7 @@ test('ganti sandi mencabut sesi lain', async () => {
 
 test('CSRF: origin asing ditolak, origin sama diterima', async () => {
   const t = await setup();
-  const post = (origin) => t.app.inject({
+  const post = (origin: string) => t.app.inject({
     method: 'POST', url: '/api/v1/auth/login', headers: { origin, host: 'localhost:3000' },
     payload: { email: 'admin@kandang.test', password: PW },
   });

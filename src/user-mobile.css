@@ -16,7 +16,6 @@
 
 .bottom-nav { display: none; }
 .topbar-meta { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
-.demo-badge { display: inline-flex; align-items: center; justify-content: center; min-height: 27px; padding: 0 8px; border: 2px solid var(--secondary-border); border-radius: 7px; color: var(--secondary-fg); background: var(--secondary-bg); font-size: 10px; font-weight: 750; letter-spacing: .06em; }
 .time-theme-controls { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .time-theme-readout { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 0 8px; border: 2px solid var(--user-line); border-radius: 9px; color: var(--user-ink); background: var(--user-surface); white-space: nowrap; }
 .live-clock { color: var(--user-pine); font-size: 10px; font-variant-numeric: tabular-nums; font-weight: 720; }
@@ -680,7 +679,6 @@ button[hidden] { display: none !important; }
   .auth-back a:hover { transform: none; }
 }
 
-/* notifikasi mode demo tanpa crypto */
 .auth-card .login-footnote {
   margin: 12px 0 0;
   padding: 9px 11px;
@@ -752,10 +750,9 @@ button[hidden] { display: none !important; }
   .auth-brand-word b { font-size: 13px; }
   .auth-brand-word small { font-size: 10px; }
 
-  /* Jangan biarkan kontrol tema memaksa baris baru: badge DEMO disembunyikan
+  /* Jangan biarkan kontrol tema memaksa baris baru: ruang dihemat
      di HP (tidak informatif untuk pengguna) dan kontrol tetap satu baris. */
   .auth-brand-tools { gap: 6px; flex-wrap: nowrap; }
-  .auth-brand-tools .demo-badge { display: none; }
   .auth-brand-tools .time-theme-controls {
     width: auto;
     flex-wrap: nowrap;
@@ -806,7 +803,7 @@ button[hidden] { display: none !important; }
 }
 
 @media (max-width: 420px) {
-  /* Dua tombol demo tetap sejajar di HP — kalau bertumpuk, tingginya
+  /* Dua tombol tetap sejajar di HP — kalau bertumpuk, tingginya
      menambah 44px dan form jadi perlu scroll di layar 640px. */
   .auth-alt-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
   .auth-alt-btn { padding: 0 8px; font-size: 10.5px; }
@@ -874,7 +871,6 @@ button[hidden] { display: none !important; }
   .theme-mode-label-short { display: inline; }
   .time-period-label { color: var(--user-ink); font-size: 10px; font-weight: 650; }
   .time-theme-readout.is-manual { min-height: 29px; padding: 0 6px; font-size: 10px; }
-  .demo-badge { min-height: 22px; padding: 0 6px; font-size: 10px; }
   .notification-shortcut, .profile-shortcut { min-width: 34px; min-height: 34px; padding: 0 6px; }
   .notification-shortcut .icon, .profile-shortcut .icon { width: 16px; height: 16px; }
   .bottom-nav { position: fixed; z-index: 40; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); border-top: 2px solid var(--line); background: var(--bottom-nav-bg); }

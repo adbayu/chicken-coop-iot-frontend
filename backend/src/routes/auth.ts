@@ -1,20 +1,28 @@
 import {
   SESSION_COOKIE, createUser, createSession, getUser, hashPassword, verifyPassword, normalizeEmail,
   requireUser, checkLoginLimit, recordLoginFail, clearLoginFails,
-} from '../auth.mjs';
-import { audit, fail } from '../db.mjs';
+} from '../auth.js';
+import type { FastifyInstance } from 'fastify';
+import type { UserRow } from '../types.js';
+import { audit, fail } from '../db.js';
 
 const email = { type: 'string', format: 'email', maxLength: 254 };
 const password = { type: 'string', minLength: 8, maxLength: 200 };
 const name = { type: 'string', minLength: 1, maxLength: 80, pattern: '\\S' };
 const phone = { type: 'string', maxLength: 30 };
 
-export default async function authRoutes(app) {
+export default async function authRoutes(app: FastifyInstance) {
   const { db } = app;
+  // hash pembanding bila email tidak ada, agar lama respons sama
+  const dummyHash = await hashPassword('pembanding-waktu');
 
-  app.post('/auth/register', {
+  app.post<{ Body: { name: string; email: string; phone?: string; password: string } }>('/auth/register', {
     schema: { body: { type: 'object', required: ['name', 'email', 'password'], additionalProperties: false, properties: { name, email, phone, password } } },
   }, async (request, reply) => {
+    // Batas pendaftaran per IP: tiap akun memakan hashing scrypt dan baris database.
+    const key = `register|${request.ip}`;
+    checkLoginLimit(app.loginFails, key, 10);
+    recordLoginFail(app.loginFails, key);
     // Pendaftaran mandiri selalu 'pengguna' tanpa kandang; admin yang menautkan kandang.
     const user = await createUser(db, { ...request.body, role: 'pengguna' });
     await createSession(db, reply, user.id, app.secureCookies);
@@ -22,14 +30,15 @@ export default async function authRoutes(app) {
     return reply.code(201).send({ user });
   });
 
-  app.post('/auth/login', {
+  app.post<{ Body: { email: string; password: string } }>('/auth/login', {
     schema: { body: { type: 'object', required: ['email', 'password'], properties: { email: { type: 'string', maxLength: 254 }, password: { type: 'string', maxLength: 200 } } } },
   }, async (request, reply) => {
     const key = `${normalizeEmail(request.body.email)}|${request.ip}`;
     checkLoginLimit(app.loginFails, key);
-    const row = await db.prepare('SELECT * FROM users WHERE email = ?').get(normalizeEmail(request.body.email));
-    const ok = row && await verifyPassword(request.body.password, row.password_hash);
-    if (!ok) {
+    const row = await db.prepare('SELECT * FROM users WHERE email = ?').get<UserRow>(normalizeEmail(request.body.email));
+    const matches = await verifyPassword(request.body.password, row?.password_hash ?? dummyHash);
+    const ok = Boolean(row) && matches;
+    if (!row || !ok) {
       recordLoginFail(app.loginFails, key);
       throw fail(401, 'invalid_credentials', 'Email atau kata sandi salah');
     }
@@ -50,7 +59,7 @@ export default async function authRoutes(app) {
   });
 
   app.get('/auth/me', { preHandler: requireUser }, async (request) => {
-    const user = await getUser(db, request.user.id);
+    const user = (await getUser(db, request.user.id))!;
     const coops = await db.prepare(user.role === 'admin'
       ? 'SELECT id, name, location, flock_count AS flockCount FROM coops ORDER BY name'
       : 'SELECT c.id, c.name, c.location, c.flock_count AS flockCount FROM coops c JOIN coop_members m ON m.coop_id = c.id WHERE m.user_id = ? ORDER BY c.name')
@@ -58,22 +67,22 @@ export default async function authRoutes(app) {
     return { user, coops };
   });
 
-  app.patch('/auth/me', {
+  app.patch<{ Body: { name?: string; phone?: string } }>('/auth/me', {
     preHandler: requireUser,
     schema: { body: { type: 'object', additionalProperties: false, minProperties: 1, properties: { name, phone } } },
   }, async (request) => {
-    const current = await getUser(db, request.user.id);
+    const current = (await getUser(db, request.user.id))!;
     const { name: newName = current.name, phone: newPhone = current.phone } = request.body;
     await db.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').run(newName.trim(), newPhone.trim(), request.user.id);
     return { user: await getUser(db, request.user.id) };
   });
 
-  app.post('/auth/me/password', {
+  app.post<{ Body: { currentPassword: string; newPassword: string } }>('/auth/me/password', {
     preHandler: requireUser,
     schema: { body: { type: 'object', required: ['currentPassword', 'newPassword'], properties: { currentPassword: { type: 'string', maxLength: 200 }, newPassword: password } } },
   }, async (request) => {
-    const row = await db.prepare('SELECT password_hash FROM users WHERE id = ?').get(request.user.id);
-    if (!await verifyPassword(request.body.currentPassword, row.password_hash)) {
+    const row = await db.prepare('SELECT password_hash FROM users WHERE id = ?').get<{ password_hash: string }>(request.user.id);
+    if (!row || !await verifyPassword(request.body.currentPassword, row.password_hash)) {
       throw fail(401, 'invalid_credentials', 'Kata sandi lama salah');
     }
     await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(request.body.newPassword), request.user.id);

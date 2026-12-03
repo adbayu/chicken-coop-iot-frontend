@@ -2,18 +2,16 @@
 
    - Nav sticky + scroll progress bar
    - Pratinjau tema (malam default, tersimpan di localStorage)
-   - Demo kandang: toggle aktuator memengaruhi suhu, kelembapan, grafik
-   - Panel hero ikut menampilkan angka yang sama
-   - Counter angka statistik
    - Reveal progressive-enhancement (konten terlihat tanpa JS) */
 
-import { hydrateLottie, setLottieActive } from './lottie.ts';
+import { hydrateLottie } from './lottie.ts';
+import { mountHeroLottie } from './hero-lottie.ts';
 
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const REVEAL_SELECTOR = [
-  '.sec-head', '.cell', '.step', '.console', '.vs', '.stat',
-  '.showcase-copy', '.showcase-visual', '.hero-copy', '.hero-panel',
+  '.sec-head', '.cell', '.step', '.vs', 
+  '.showcase-copy', '.showcase-visual', '.hero-copy', 
   '.faq', '.cta-in > *',
 ].join(', ');
 
@@ -62,208 +60,6 @@ function initTheme() {
   let saved: string | null = null;
   try { saved = localStorage.getItem(THEME_KEY); } catch { /* abaikan */ }
   if (saved === 'siang' || saved === 'sore' || saved === 'malam') apply(saved);
-}
-
-/* ---------- demo kandang ---------- */
-
-const BASE = { temp: 28.4, hum: 67 };
-
-type DemoKey = 'valve' | 'lamp' | 'music';
-const DEMO_KEYS: DemoKey[] = ['valve', 'lamp', 'music'];
-
-interface DemoState extends Record<DemoKey, boolean> {
-  series: { labels: string[]; temp: number[]; hum: number[] };
-}
-
-const state: DemoState = {
-  valve: false,
-  lamp: false,
-  music: false,
-  series: {
-    labels: ['08:00', '08:06', '08:12', '08:18', '08:24', '08:30'],
-    temp: [27.6, 27.9, 28.1, 28.0, 28.3, 28.4],
-    hum: [71, 70, 69, 68, 67, 67],
-  },
-};
-
-/* Efek tiap aktuator terhadap sensor. */
-const EFFECT: Record<DemoKey, { temp: number; hum: number }> = {
-  valve: { temp: -0.8, hum: 5 },
-  lamp: { temp: 1.4, hum: -3 },
-  music: { temp: -0.3, hum: 1 },
-};
-
-const LABEL: Record<DemoKey, { on: string; off: string }> = {
-  valve: { on: 'Terbuka', off: 'Tertutup' },
-  lamp: { on: 'Menyala', off: 'Mati' },
-  music: { on: 'Memutar', off: 'Mati' },
-};
-
-function computeReading() {
-  let temp = BASE.temp;
-  let hum = BASE.hum;
-  for (const key of DEMO_KEYS) {
-    if (!state[key]) continue;
-    temp += EFFECT[key].temp;
-    hum += EFFECT[key].hum;
-  }
-  return { temp: Math.round(temp * 10) / 10, hum: Math.round(hum) };
-}
-
-function buildPath(values: number[], width: number, height: number, min: number, max: number) {
-  const pad = 10;
-  const span = max - min || 1;
-  const step = values.length > 1 ? (width - pad * 2) / (values.length - 1) : 0;
-  const pts = values.map((v, i): [number, number] => {
-    const x = pad + i * step;
-    const y = height - pad - ((v - min) / span) * (height - pad * 2);
-    return [x, y];
-  });
-  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-  const area = `${line} L${pts[pts.length - 1][0].toFixed(1)},${height} L${pts[0][0].toFixed(1)},${height} Z`;
-  return { line, area, pts };
-}
-
-function renderChart() {
-  const svg = document.querySelector('#chart');
-  if (!svg) return;
-
-  const W = 520;
-  const H = 200;
-  const { temp, hum } = state.series;
-
-  const tempMin = Math.min(...temp) - 1.2;
-  const tempMax = Math.max(...temp) + 1.2;
-  const humMin = Math.min(...hum) - 4;
-  const humMax = Math.max(...hum) + 4;
-
-  const t = buildPath(temp, W, H, tempMin, tempMax);
-  const h = buildPath(hum, W, H, humMin, humMax);
-
-  document.querySelector('#chart-temp-line')?.setAttribute('d', t.line);
-  document.querySelector('#chart-temp-area')?.setAttribute('d', t.area);
-  document.querySelector('#chart-hum-line')?.setAttribute('d', h.line);
-
-  const dots = document.querySelector('#chart-dots');
-  if (dots) {
-    dots.innerHTML = t.pts.map(([x, y], i) =>
-      `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="var(--surface)" stroke="var(--ds-data-temp)" stroke-width="2">`
-      + `<title>${state.series.labels[i]}: ${temp[i]} °C</title></circle>`).join('');
-  }
-
-  const points = document.querySelector('#chart-points');
-  if (points) points.textContent = String(temp.length);
-}
-
-function renderDemo() {
-  const { temp, hum } = computeReading();
-
-  const tempEl = document.querySelector('#demo-temp');
-  const humEl = document.querySelector('#demo-hum');
-  if (tempEl) tempEl.textContent = temp.toFixed(1);
-  if (humEl) humEl.textContent = String(hum);
-
-  // cermin di panel hero
-  const hTemp = document.querySelector('#hero-temp');
-  const hHum = document.querySelector('#hero-hum');
-  if (hTemp) hTemp.textContent = temp.toFixed(1);
-  if (hHum) hHum.textContent = String(hum);
-
-  const stateEl = document.querySelector('#demo-temp-state');
-  if (stateEl) {
-    const warn = temp > 32 || temp < 24;
-    stateEl.textContent = warn ? 'Di luar ambang' : 'Dalam batas';
-    document.querySelector('.ro-v')?.classList.toggle('is-warn', warn);
-  }
-
-  document.querySelectorAll<HTMLElement>('[data-demo-toggle]').forEach((btn) => {
-    const key = btn.dataset.demoToggle as DemoKey;
-    btn.setAttribute('aria-pressed', String(state[key]));
-    setLottieActive(btn.querySelector('[data-lottie]'), state[key]);
-  });
-  document.querySelectorAll<HTMLElement>('[data-demo-label]').forEach((el) => {
-    const key = el.dataset.demoLabel as DemoKey;
-    el.textContent = state[key] ? LABEL[key].on : LABEL[key].off;
-  });
-
-  renderChart();
-}
-
-function pushReading() {
-  const { temp, hum } = computeReading();
-  state.series.temp = [...state.series.temp.slice(1), temp];
-  state.series.hum = [...state.series.hum.slice(1), hum];
-}
-
-function initDemo() {
-  const toggles = [...document.querySelectorAll<HTMLElement>('[data-demo-toggle]')];
-  if (!toggles.length) return;
-
-  const note = document.querySelector('#demo-note');
-  const say = (msg: string) => { if (note) note.textContent = msg; };
-
-  toggles.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.dataset.demoToggle as DemoKey;
-      state[key] = !state[key];
-      pushReading();
-      renderDemo();
-      const name = key === 'valve' ? 'valve air' : key === 'lamp' ? 'lampu kandang' : 'musik klasik';
-      say(`${LABEL[key][state[key] ? 'on' : 'off']} · ${name}.`);
-    });
-  });
-
-  document.querySelector('#demo-reset')?.addEventListener('click', () => {
-    state.valve = false;
-    state.lamp = false;
-    state.music = false;
-    state.series = {
-      labels: ['08:00', '08:06', '08:12', '08:18', '08:24', '08:30'],
-      temp: [27.6, 27.9, 28.1, 28.0, 28.3, 28.4],
-      hum: [71, 70, 69, 68, 67, 67],
-    };
-    renderDemo();
-    say('Mode simulasi — tidak ada perangkat nyata.');
-  });
-
-  renderDemo();
-}
-
-/* ---------- counter angka ---------- */
-
-function initCounters() {
-  const targets = [...document.querySelectorAll<HTMLElement>('[data-count]')];
-  if (!targets.length || prefersReducedMotion) return;
-
-  const animate = (el: HTMLElement) => {
-    const end = parseFloat(el.dataset.count ?? '');
-    if (!Number.isFinite(end)) return;
-    const dur = 1000;
-    const t0 = performance.now();
-    const step = (now: number) => {
-      const p = Math.min((now - t0) / dur, 1);
-      const eased = 1 - Math.pow(1 - p, 3);
-      el.textContent = String(Math.round(end * eased));
-      if (p < 1) requestAnimationFrame(step);
-      else el.textContent = String(end);
-    };
-    requestAnimationFrame(step);
-  };
-
-  if (!('IntersectionObserver' in window)) {
-    targets.forEach(animate);
-    return;
-  }
-
-  const io = new IntersectionObserver((entries) => {
-    entries.forEach((e) => {
-      if (!e.isIntersecting) return;
-      animate(e.target as HTMLElement);
-      io.unobserve(e.target);
-    });
-  }, { threshold: 0.4 });
-
-  targets.forEach((el) => io.observe(el));
 }
 
 /* ---------- FAQ: satu terbuka pada satu waktu ---------- */
@@ -356,8 +152,6 @@ function initActiveNav() {
 
 initScrollUI();
 initTheme();
-initDemo();
-initCounters();
 initFaq();
 initReveal();
 initActiveNav();
@@ -587,3 +381,5 @@ function initMiniCoop() {
 
 initMiniEggGame();
 initMiniCoop();
+
+mountHeroLottie(document.querySelector<HTMLCanvasElement>('#cta-hen'));

@@ -1,0 +1,718 @@
+/*
+  Smart Poultry System - firmware ESP32-C3 SuperMini
+  Menggabungkan: relay lampu + pompa, DFPlayer Mini, SHT30, WiFi + hotspot setup,
+  sinkronisasi ke server (POST /api/v1/device/telemetry), dan API lokal untuk perawatan.
+  Dokumentasi lengkap: docs/iot-backend.md
+
+  Arduino IDE:
+    Board  : ESP32C3 Dev Module
+    Tools  : USB CDC On Boot -> Enabled, Partition Scheme -> Huge APP
+    Library: tidak perlu tambahan (semua bawaan core ESP32)
+  Sebelum compile: salin secrets.example.h menjadi secrets.h lalu isi.
+
+  Pin:
+    GPIO0  relay IN1 (lampu 220V)     GPIO1  relay IN2 (pompa 220V)
+    GPIO6  SHT30 SDA                  GPIO7  SHT30 SCL
+    GPIO20 RX <- TX DFPlayer          GPIO21 TX -> RX DFPlayer (lewat 1k)
+*/
+
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+#include <Wire.h>
+#include <HTTPClient.h>
+#include <WiFiClient.h>
+#include <WiFiClientSecure.h>
+#include <time.h>
+#include "secrets.h"
+
+#define FW_VERSION "1.1.0"
+#define HOSTNAME   "smartpoultry"   // http://smartpoultry.local
+
+// ---------- pin ----------
+const int PIN_LAMP = 0;
+const int PIN_PUMP = 1;
+const int PIN_SDA  = 6;
+const int PIN_SCL  = 7;
+const int DF_RX    = 20;
+const int DF_TX    = 21;
+
+const bool RELAY_ON  = LOW;    // modul relay aktif LOW
+const bool RELAY_OFF = HIGH;
+
+// ---------- batas & waktu ----------
+const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;   // gagal sambung saat boot -> hotspot
+const uint32_t WIFI_LOST_TIMEOUT_MS    = 120000;  // putus saat jalan -> hotspot
+const uint32_t WIFI_RETRY_MS           = 30000;   // selama hotspot aktif, coba sambung ulang
+const uint32_t SENSOR_INTERVAL_MS      = 2000;
+const uint32_t SYNC_INTERVAL_MS        = 10000;   // kirim telemetri & ambil perintah
+const uint16_t HTTP_TIMEOUT_MS         = 4000;
+const uint16_t PUMP_DEFAULT_S          = 60;
+const uint16_t PUMP_MAX_S              = 600;     // pompa tidak boleh lebih dari 10 menit sekali jalan
+const uint8_t  TRACK_COUNT             = 4;       // /mp3/0001.mp3 .. 0004.mp3
+const long     TZ_OFFSET_S             = 7 * 3600; // WIB
+
+WebServer server(80);
+DNSServer dns;
+Preferences prefs;
+
+// ---------- state ----------
+struct Schedule { bool enabled; uint16_t onMin; uint16_t offMin; int8_t lastWanted; };
+
+struct {
+  bool sensorOk = false;
+  float temperatureC = NAN;
+  float humidityPercent = NAN;
+
+  bool lampOn = false;
+  bool pumpOn = false;
+  uint32_t pumpUntil = 0;
+  uint16_t pumpMaxS = PUMP_DEFAULT_S;
+
+  bool musicOn = false;
+  uint8_t track = 1;
+  uint8_t volume = 100;          // 0..100 (web), dipetakan ke 0..30 DFPlayer
+  bool dfReady = false;
+  int dfFiles = -1;
+  uint32_t lastFinish = 0;
+
+  Schedule lampSch  = {false, 17 * 60, 22 * 60, -1};
+  Schedule musicSch = {false,  6 * 60,  9 * 60, -1};
+
+  bool portal = false;
+  uint32_t wifiLostSince = 0;
+  uint32_t lastWifiRetry = 0;
+} st;
+
+// =====================================================================
+// Relay
+// =====================================================================
+void setLamp(bool on) {
+  st.lampOn = on;
+  digitalWrite(PIN_LAMP, on ? RELAY_ON : RELAY_OFF);
+  Serial.printf("[lampu] %s\n", on ? "ON" : "OFF");
+}
+
+void setPump(bool on, uint16_t seconds = 0) {
+  if (on) {
+    uint16_t s = seconds ? seconds : st.pumpMaxS;
+    if (s > PUMP_MAX_S) s = PUMP_MAX_S;
+    st.pumpUntil = millis() + (uint32_t)s * 1000;
+    Serial.printf("[pompa] ON %u detik\n", s);
+  } else {
+    Serial.println("[pompa] OFF");
+  }
+  st.pumpOn = on;
+  digitalWrite(PIN_PUMP, on ? RELAY_ON : RELAY_OFF);
+}
+
+uint16_t pumpRemainingS() {
+  if (!st.pumpOn) return 0;
+  int32_t left = (int32_t)(st.pumpUntil - millis());
+  return left > 0 ? (left + 999) / 1000 : 0;
+}
+
+// =====================================================================
+// DFPlayer (UART, protokol 10 byte)
+// =====================================================================
+void dfSend(uint8_t cmd, uint16_t param = 0) {
+  uint8_t b[10] = {0x7E, 0xFF, 0x06, cmd, 0x00,
+                   (uint8_t)(param >> 8), (uint8_t)(param & 0xFF), 0, 0, 0xEF};
+  uint16_t sum = 0;
+  for (int i = 1; i < 7; i++) sum += b[i];
+  uint16_t ck = (uint16_t)(0 - sum);
+  b[7] = ck >> 8;
+  b[8] = ck & 0xFF;
+  Serial1.write(b, 10);
+  delay(30);  // DFPlayer butuh jeda antar perintah
+}
+
+void dfApplyVolume() { dfSend(0x06, map(st.volume, 0, 100, 0, 30)); }
+void dfPlayTrack()   { dfSend(0x12, st.track); }   // /mp3/000N.mp3
+
+void setMusic(bool on) {
+  st.musicOn = on;
+  if (on) { dfApplyVolume(); dfPlayTrack(); }
+  else dfSend(0x16);
+  Serial.printf("[musik] %s lagu %u vol %u%%\n", on ? "ON" : "OFF", st.track, st.volume);
+}
+
+void setTrack(uint8_t t) {
+  st.track = constrain(t, 1, TRACK_COUNT);
+  prefs.putUChar("track", st.track);
+  if (st.musicOn) dfPlayTrack();
+}
+
+void setVolume(uint8_t v) {
+  st.volume = constrain(v, 0, 100);
+  prefs.putUChar("volume", st.volume);
+  dfApplyVolume();
+}
+
+void dfPoll() {
+  static uint8_t f[10];
+  static int idx = 0;
+  while (Serial1.available()) {
+    uint8_t b = Serial1.read();
+    if (idx == 0 && b != 0x7E) continue;
+    f[idx++] = b;
+    if (idx < 10) continue;
+    idx = 0;
+    if (f[9] != 0xEF) continue;
+    uint8_t cmd = f[3];
+    uint16_t p = (f[5] << 8) | f[6];
+    if (cmd == 0x3F) { st.dfReady = true; dfApplyVolume(); }
+    else if (cmd == 0x48) { st.dfReady = true; st.dfFiles = p; }
+    else if (cmd == 0x3D) {
+      // lagu selesai: ulangi lagu yang sama selama musik ON (DFPlayer kadang kirim 2x)
+      if (st.musicOn && millis() - st.lastFinish > 1500) dfPlayTrack();
+      st.lastFinish = millis();
+    }
+    else if (cmd == 0x40) Serial.printf("[dfplayer] error %u\n", p);
+  }
+}
+
+// =====================================================================
+// SHT30 (I2C 0x44, single shot + CRC)
+// =====================================================================
+uint8_t crc8(const uint8_t* d, int n) {
+  uint8_t c = 0xFF;
+  for (int i = 0; i < n; i++) {
+    c ^= d[i];
+    for (int b = 0; b < 8; b++) c = (c & 0x80) ? (c << 1) ^ 0x31 : (c << 1);
+  }
+  return c;
+}
+
+void readSensor() {
+  Wire.beginTransmission(0x44);
+  Wire.write(0x24);
+  Wire.write(0x00);
+  if (Wire.endTransmission() != 0) { st.sensorOk = false; return; }
+  delay(20);
+  uint8_t d[6];
+  if (Wire.requestFrom((uint8_t)0x44, (uint8_t)6) != 6) { st.sensorOk = false; return; }
+  for (int i = 0; i < 6; i++) d[i] = Wire.read();
+  if (crc8(d, 2) != d[2] || crc8(d + 3, 2) != d[5]) { st.sensorOk = false; return; }
+  st.temperatureC = -45.0f + 175.0f * ((d[0] << 8) | d[1]) / 65535.0f;
+  st.humidityPercent = 100.0f * ((d[3] << 8) | d[4]) / 65535.0f;
+  st.sensorOk = true;
+}
+
+// =====================================================================
+// Jadwal lampu & musik (butuh jam NTP)
+// =====================================================================
+int nowMinutes() {
+  struct tm t;
+  if (!getLocalTime(&t, 10)) return -1;
+  return t.tm_hour * 60 + t.tm_min;
+}
+
+bool inWindow(uint16_t now, uint16_t on, uint16_t off) {
+  if (on == off) return false;
+  return on < off ? (now >= on && now < off) : (now >= on || now < off);  // lewat tengah malam
+}
+
+// Jadwal hanya bertindak saat jendela berubah, jadi perintah manual tetap dihormati
+void runSchedule(Schedule& s, bool isLamp) {
+  if (!s.enabled) { s.lastWanted = -1; return; }
+  int now = nowMinutes();
+  if (now < 0) return;
+  int8_t wanted = inWindow(now, s.onMin, s.offMin) ? 1 : 0;
+  if (wanted == s.lastWanted) return;
+  s.lastWanted = wanted;
+  if (isLamp) setLamp(wanted);
+  else setMusic(wanted);
+}
+
+String hhmm(uint16_t m) {
+  char b[6];
+  snprintf(b, sizeof b, "%02u:%02u", m / 60, m % 60);
+  return b;
+}
+
+int parseHHMM(const String& s) {
+  int h, m;
+  if (sscanf(s.c_str(), "%d:%d", &h, &m) != 2 || h < 0 || h > 23 || m < 0 || m > 59) return -1;
+  return h * 60 + m;
+}
+
+void saveSchedule(const char* key, const Schedule& s) {
+  uint32_t v = (s.enabled ? 1u << 31 : 0) | ((uint32_t)s.onMin << 16) | s.offMin;
+  prefs.putUInt(key, v);
+}
+
+void loadSchedule(const char* key, Schedule& s) {
+  if (!prefs.isKey(key)) return;
+  uint32_t v = prefs.getUInt(key);
+  s.enabled = v >> 31;
+  s.onMin = (v >> 16) & 0x7FFF;
+  s.offMin = v & 0xFFFF;
+}
+
+// =====================================================================
+// WiFi + hotspot setup
+// =====================================================================
+String savedSsid() { return prefs.getString("ssid", WIFI_SSID); }
+String savedPass() { return prefs.getString("pass", WIFI_PASS); }
+
+void startPortal() {
+  if (st.portal) return;
+  st.portal = true;
+  WiFi.mode(WIFI_AP_STA);  // STA tetap mencoba sambung ulang
+  WiFi.softAP(AP_SSID, AP_PASS);
+  dns.start(53, "*", WiFi.softAPIP());
+  Serial.printf("[wifi] hotspot %s aktif, buka http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+}
+
+void stopPortal() {
+  if (!st.portal) return;
+  dns.stop();
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  st.portal = false;
+  Serial.println("[wifi] hotspot dimatikan");
+}
+
+void onWifiConnected() {
+  Serial.printf("[wifi] tersambung %s, IP %s\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+  st.wifiLostSince = 0;
+  configTime(TZ_OFFSET_S, 0, "pool.ntp.org", "time.google.com");
+  MDNS.end();
+  if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
+  stopPortal();
+}
+
+void wifiBegin() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(HOSTNAME);
+  WiFi.begin(savedSsid().c_str(), savedPass().c_str());
+  Serial.printf("[wifi] menyambung ke %s ...\n", savedSsid().c_str());
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < WIFI_CONNECT_TIMEOUT_MS) delay(250);
+  if (WiFi.status() == WL_CONNECTED) onWifiConnected();
+  else { Serial.println("[wifi] gagal tersambung"); startPortal(); }
+}
+
+void wifiLoop() {
+  static bool wasConnected = WiFi.status() == WL_CONNECTED;
+  bool connected = WiFi.status() == WL_CONNECTED;
+  if (connected && !wasConnected) onWifiConnected();
+  wasConnected = connected;
+
+  if (connected) return;
+  if (!st.wifiLostSince) st.wifiLostSince = millis();
+  if (!st.portal && millis() - st.wifiLostSince > WIFI_LOST_TIMEOUT_MS) startPortal();
+  if (st.portal && millis() - st.lastWifiRetry > WIFI_RETRY_MS) {
+    st.lastWifiRetry = millis();
+    WiFi.begin(savedSsid().c_str(), savedPass().c_str());
+  }
+}
+
+String num(float v, int dec) { return isnan(v) ? "null" : String(v, dec); }
+String jb(bool b) { return b ? "true" : "false"; }
+
+// =====================================================================
+// Sinkronisasi server: kirim telemetri, jalankan perintah, lalu ack
+// =====================================================================
+// POST JSON ke SERVER_URL + path. Mengembalikan kode HTTP (<=0 = gagal sambung).
+int serverPost(const String& path, const String& body, String* response) {
+  String url = String(SERVER_URL) + path;
+  WiFiClient plain;
+  WiFiClientSecure secure;
+  HTTPClient http;
+  http.setConnectTimeout(HTTP_TIMEOUT_MS);
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  bool ok;
+  if (url.startsWith("https://")) {
+    secure.setCACert(SERVER_CA);   // sertifikat server wajib diverifikasi
+    ok = http.begin(secure, url);
+  } else {
+    ok = http.begin(plain, url);   // hanya untuk uji di jaringan lokal
+  }
+  if (!ok) return -1;
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Authorization", String("Bearer ") + DEVICE_API_KEY);
+  int code = http.POST(body);
+  if (code > 0 && response) *response = http.getString();
+  http.end();
+  return code;
+}
+
+// Nilai mentah dari objek JSON datar, contoh jsonRaw(o, "id") -> "12". Kosong bila tidak ada.
+String jsonRaw(const String& obj, const char* key) {
+  String needle = String("\"") + key + "\":";
+  int i = obj.indexOf(needle);
+  if (i < 0) return "";
+  i += needle.length();
+  int j = i;
+  while (j < (int)obj.length() && obj[j] != ',' && obj[j] != '}') j++;
+  String v = obj.substring(i, j);
+  v.trim();
+  v.replace("\"", "");
+  return v;
+}
+
+void runCommand(const String& obj) {
+  String id = jsonRaw(obj, "id");
+  String actuator = jsonRaw(obj, "actuator");
+  String on = jsonRaw(obj, "on");
+  if (!id.length() || (on != "true" && on != "false")) return;
+  bool wanted = on == "true";
+  const char* error = nullptr;
+
+  if (actuator == "lighting") setLamp(wanted);
+  else if (actuator == "water_pump") setPump(wanted);   // tetap mati otomatis setelah pumpMaxS
+  else if (actuator == "music") {
+    String track = jsonRaw(obj, "track");
+    String volume = jsonRaw(obj, "volume");
+    if (track.length() && (track.toInt() < 1 || track.toInt() > TRACK_COUNT)) error = "lagu tidak tersedia";
+    else {
+      if (volume.length()) setVolume(constrain(volume.toInt(), 0, 100));
+      if (track.length() && track.toInt() != st.track) setTrack(track.toInt());
+      if (wanted != st.musicOn) setMusic(wanted);
+    }
+  } else error = "aktuator tidak dikenal";
+
+  String ack = error ? String("{\"ok\":false,\"error\":\"") + error + "\"}" : String("{\"ok\":true}");
+  int code = serverPost("/api/v1/device/commands/" + id + "/ack", ack, nullptr);
+  if (code != 200) Serial.printf("[server] ack perintah %s gagal (%d)\n", id.c_str(), code);
+}
+
+String telemetryJson() {
+  String j = "{";
+  // sensor gagal: kirim null, jangan nilai lama
+  j += "\"temperature_c\":" + (st.sensorOk ? num(st.temperatureC, 1) : String("null")) + ",";
+  j += "\"humidity_pct\":" + (st.sensorOk ? num(st.humidityPercent, 1) : String("null")) + ",";
+  j += "\"firmware\":\"" FW_VERSION "\",";
+  j += "\"rssi\":" + String(constrain((int)WiFi.RSSI(), -127, 0)) + ",";
+  j += "\"actuators\":{\"water_pump\":{\"on\":" + jb(st.pumpOn) + "},\"lighting\":{\"on\":" + jb(st.lampOn) + "},";
+  j += "\"music\":{\"on\":" + jb(st.musicOn) + ",\"volume\":" + String(st.volume) + ",\"track\":" + String(st.track) + "}}}";
+  return j;
+}
+
+void serverSync() {
+  if (!strlen(DEVICE_API_KEY) || WiFi.status() != WL_CONNECTED) return;
+  String response;
+  int code = serverPost("/api/v1/device/telemetry", telemetryJson(), &response);
+  if (code != 200) { Serial.printf("[server] sinkronisasi gagal (%d)\n", code); return; }
+
+  int pos = response.indexOf("\"commands\":[");
+  if (pos < 0) return;
+  int end = response.indexOf(']', pos);
+  bool ran = false;
+  while (true) {
+    int a = response.indexOf('{', pos);
+    if (a < 0 || a > end) break;
+    int b = response.indexOf('}', a);
+    if (b < 0) break;
+    runCommand(response.substring(a, b + 1));
+    ran = true;
+    pos = b + 1;
+  }
+  // laporkan status baru segera, agar dasbor tidak menunggu siklus berikutnya
+  if (ran) serverPost("/api/v1/device/telemetry", telemetryJson(), nullptr);
+}
+
+// =====================================================================
+// HTTP lokal: JSON, endpoint perawatan (wajib API key)
+// =====================================================================
+
+String scheduleJson(const Schedule& s) {
+  return "{\"enabled\":" + jb(s.enabled) + ",\"on\":\"" + hhmm(s.onMin) + "\",\"off\":\"" + hhmm(s.offMin) + "\"}";
+}
+
+String escapeJson(String v);
+
+String statusJson() {
+  int now = nowMinutes();
+  bool sta = WiFi.status() == WL_CONNECTED;
+  String j = "{";
+  j += "\"device\":\"smart-poultry\",\"fw\":\"" FW_VERSION "\",";
+  j += "\"uptimeS\":" + String(millis() / 1000) + ",";
+  j += "\"time\":" + (now < 0 ? String("null") : "\"" + hhmm(now) + "\"") + ",";
+  j += "\"sensor\":{\"ok\":" + jb(st.sensorOk) + ",\"temperatureC\":" + num(st.temperatureC, 1) +
+       ",\"humidityPercent\":" + num(st.humidityPercent, 1) + "},";
+  j += "\"lamp\":{\"on\":" + jb(st.lampOn) + "},";
+  j += "\"pump\":{\"on\":" + jb(st.pumpOn) + ",\"remainingS\":" + String(pumpRemainingS()) +
+       ",\"maxS\":" + String(st.pumpMaxS) + "},";
+  j += "\"music\":{\"on\":" + jb(st.musicOn) + ",\"track\":" + String(st.track) + ",\"volume\":" + String(st.volume) +
+       ",\"tracks\":" + String(TRACK_COUNT) + ",\"ready\":" + jb(st.dfReady) + "},";
+  j += "\"schedule\":{\"lamp\":" + scheduleJson(st.lampSch) + ",\"music\":" + scheduleJson(st.musicSch) + "},";
+  j += "\"wifi\":{\"mode\":\"" + String(st.portal ? (sta ? "sta+ap" : "ap") : "sta") + "\",\"ssid\":\"" +
+       escapeJson(sta ? WiFi.SSID() : savedSsid()) + "\",\"ip\":\"" + (sta ? WiFi.localIP().toString() : "") +
+       "\",\"rssi\":" + (sta ? String(WiFi.RSSI()) : "null") + "}";
+  j += "}";
+  return j;
+}
+
+void sendJson(int code, const String& body) { server.send(code, "application/json", body); }
+void sendStatus() { sendJson(200, statusJson()); }
+void sendError(int code, const String& msg) { sendJson(code, "{\"error\":\"" + msg + "\"}"); }
+
+bool authorized() {
+  if (strlen(DEVICE_API_KEY) && server.header("Authorization") == String("Bearer ") + DEVICE_API_KEY) return true;
+  sendError(401, "API key tidak valid");
+  return false;
+}
+
+// Terima "1/0", "true/false", "on/off"
+int argBool(const char* name) {
+  if (!server.hasArg(name)) return -1;
+  String v = server.arg(name);
+  v.toLowerCase();
+  if (v == "1" || v == "true" || v == "on") return 1;
+  if (v == "0" || v == "false" || v == "off") return 0;
+  return -2;
+}
+
+void apiLamp() {
+  if (!authorized()) return;
+  int on = argBool("on");
+  if (on < 0) return sendError(400, "parameter on wajib 1 atau 0");
+  setLamp(on);
+  sendStatus();
+}
+
+void apiPump() {
+  if (!authorized()) return;
+  int on = argBool("on");
+  if (on < 0) return sendError(400, "parameter on wajib 1 atau 0");
+  long s = server.hasArg("seconds") ? server.arg("seconds").toInt() : 0;
+  if (s < 0 || s > PUMP_MAX_S) return sendError(400, "seconds harus 1-600");
+  setPump(on, s);
+  sendStatus();
+}
+
+void apiMusic() {
+  if (!authorized()) return;
+  if (server.hasArg("track")) {
+    long t = server.arg("track").toInt();
+    if (t < 1 || t > TRACK_COUNT) return sendError(400, "track harus 1-4");
+    setTrack(t);
+  }
+  if (server.hasArg("volume")) {
+    long v = server.arg("volume").toInt();
+    if (v < 0 || v > 100) return sendError(400, "volume harus 0-100");
+    setVolume(v);
+  }
+  int on = argBool("on");
+  if (on == -2) return sendError(400, "parameter on wajib 1 atau 0");
+  if (on >= 0) setMusic(on);
+  sendStatus();
+}
+
+void apiSchedule() {
+  if (!authorized()) return;
+  String target = server.arg("target");
+  Schedule* s = target == "lamp" ? &st.lampSch : target == "music" ? &st.musicSch : nullptr;
+  if (!s) return sendError(400, "target harus lamp atau music");
+  int en = argBool("enabled");
+  if (en == -2) return sendError(400, "enabled wajib 1 atau 0");
+  if (server.hasArg("on")) {
+    int m = parseHHMM(server.arg("on"));
+    if (m < 0) return sendError(400, "format on harus HH:MM");
+    s->onMin = m;
+  }
+  if (server.hasArg("off")) {
+    int m = parseHHMM(server.arg("off"));
+    if (m < 0) return sendError(400, "format off harus HH:MM");
+    s->offMin = m;
+  }
+  if (en >= 0) s->enabled = en;
+  s->lastWanted = -1;  // terapkan ulang jendela yang baru
+  saveSchedule(target == "lamp" ? "schLamp" : "schMusic", *s);
+  sendStatus();
+}
+
+void apiPumpConfig() {
+  if (!authorized()) return;
+  long s = server.arg("maxS").toInt();
+  if (s < 1 || s > PUMP_MAX_S) return sendError(400, "maxS harus 1-600");
+  st.pumpMaxS = s;
+  prefs.putUShort("pumpMaxS", st.pumpMaxS);
+  sendStatus();
+}
+
+void apiAllOff() {
+  if (!authorized()) return;
+  setLamp(false);
+  setPump(false);
+  setMusic(false);
+  sendStatus();
+}
+
+void apiWifiReset() {
+  if (!authorized()) return;
+  prefs.remove("ssid");
+  prefs.remove("pass");
+  sendJson(200, "{\"ok\":true,\"message\":\"WiFi kembali ke default, restart\"}");
+  delay(500);
+  ESP.restart();
+}
+
+// ---------- halaman hotspot setup ----------
+const char PORTAL_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Smart Poultry Setup</title>
+<style>body{font:16px system-ui,sans-serif;max-width:420px;margin:32px auto;padding:0 16px;color:#1b1c19}
+h1{font-size:20px;color:#006B35}label{display:block;margin:14px 0 4px;font-weight:600}
+input,select{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:16px;box-sizing:border-box}
+button{margin-top:18px;width:100%;padding:12px;border:0;border-radius:8px;background:#006B35;color:#fff;font-size:16px}
+p{color:#5b6157;font-size:14px}</style></head><body>
+<h1>Smart Poultry: atur WiFi</h1>
+<p>Perangkat belum tersambung ke WiFi. Pilih jaringan lalu simpan. Perangkat akan restart.</p>
+<form method="POST" action="/wifi">
+<label for="s">Nama WiFi (SSID)</label><select id="s" name="ssid">%OPTIONS%</select>
+<label for="m">Atau ketik manual</label><input id="m" name="ssidManual" placeholder="kosongkan jika memilih di atas">
+<label for="p">Password</label><input id="p" name="pass" type="password">
+<button type="submit">Simpan &amp; sambungkan</button></form></body></html>)HTML";
+
+String escapeText(String v) {
+  v.replace("&", "&amp;"); v.replace("<", "&lt;"); v.replace(">", "&gt;"); v.replace("\"", "&quot;");
+  return v;
+}
+
+String escapeJson(String v) {
+  v.replace("\\", "\\\\"); v.replace("\"", "\\\"");
+  return v;
+}
+
+void handleRoot() {
+  if (!st.portal) {
+    server.send(200, "text/plain", "Smart Poultry " FW_VERSION " aktif. API: /api/status");
+    return;
+  }
+  String opts;
+  int n = WiFi.scanNetworks();
+  for (int i = 0; i < n; i++) {
+    String s = WiFi.SSID(i);
+    if (s.length()) opts += "<option>" + escapeText(s) + "</option>";
+  }
+  WiFi.scanDelete();
+  String page = FPSTR(PORTAL_HTML);
+  page.replace("%OPTIONS%", opts.length() ? opts : "<option value=''>(tidak ada jaringan)</option>");
+  server.send(200, "text/html", page);
+}
+
+void handleWifiSave() {
+  String ssid = server.arg("ssidManual");
+  ssid.trim();
+  if (!ssid.length()) ssid = server.arg("ssid");
+  if (!ssid.length()) { server.send(400, "text/plain", "SSID kosong"); return; }
+  prefs.putString("ssid", ssid);
+  prefs.putString("pass", server.arg("pass"));
+  server.send(200, "text/html", "<meta charset='utf-8'><p style='font:16px sans-serif'>Tersimpan. Perangkat restart dan menyambung ke <b>" + escapeText(ssid) + "</b>.</p>");
+  delay(1000);
+  ESP.restart();
+}
+
+void handleNotFound() {
+  if (st.portal) {  // captive portal: arahkan semua ke halaman setup
+    server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/");
+    server.send(302);
+    return;
+  }
+  sendError(404, "endpoint tidak ada");
+}
+
+void setupServer() {
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/wifi", HTTP_POST, handleWifiSave);
+  static const char* headers[] = {"Authorization"};
+  server.collectHeaders(headers, 1);
+  server.on("/api/status", HTTP_GET, []() { if (authorized()) sendStatus(); });
+  server.on("/api/lamp", HTTP_POST, apiLamp);
+  server.on("/api/pump", HTTP_POST, apiPump);
+  server.on("/api/pump/config", HTTP_POST, apiPumpConfig);
+  server.on("/api/music", HTTP_POST, apiMusic);
+  server.on("/api/schedule", HTTP_POST, apiSchedule);
+  server.on("/api/all-off", HTTP_POST, apiAllOff);
+  server.on("/api/wifi/reset", HTTP_POST, apiWifiReset);
+  server.onNotFound(handleNotFound);
+  server.begin();
+}
+
+// =====================================================================
+// Perintah Serial (untuk uji tanpa website)
+// =====================================================================
+void serialCommand(char c) {
+  switch (c) {
+    case 'l': setLamp(!st.lampOn); break;
+    case 'p': setPump(!st.pumpOn); break;
+    case 'm': setMusic(!st.musicOn); break;
+    case '1': case '2': case '3': case '4': setTrack(c - '0'); if (!st.musicOn) setMusic(true); break;
+    case '+': setVolume(min(100, st.volume + 10)); Serial.printf("[musik] vol %u%%\n", st.volume); break;
+    case '-': setVolume(max(0, st.volume - 10)); Serial.printf("[musik] vol %u%%\n", st.volume); break;
+    case '0': setLamp(false); setPump(false); setMusic(false); break;
+    case 's': Serial.println(statusJson()); break;
+    case 'w': startPortal(); break;
+    case '\n': case '\r': case ' ': break;
+    default: Serial.println("l=lampu p=pompa m=musik 1-4=lagu +/-=volume 0=semua OFF s=status w=hotspot");
+  }
+}
+
+// =====================================================================
+void setup() {
+  // Relay OFF sebelum OUTPUT agar tidak klik saat boot
+  digitalWrite(PIN_LAMP, RELAY_OFF);
+  digitalWrite(PIN_PUMP, RELAY_OFF);
+  pinMode(PIN_LAMP, OUTPUT);
+  pinMode(PIN_PUMP, OUTPUT);
+
+  Serial.begin(115200);
+  Serial1.begin(9600, SERIAL_8N1, DF_RX, DF_TX);
+  Wire.begin(PIN_SDA, PIN_SCL);
+  Wire.setClock(100000);
+  delay(1500);
+  Serial.println("\n=== Smart Poultry " FW_VERSION " ===");
+
+  prefs.begin("poultry", false);
+  st.track = constrain(prefs.getUChar("track", 1), 1, TRACK_COUNT);
+  st.volume = constrain(prefs.getUChar("volume", 100), 0, 100);
+  st.pumpMaxS = constrain(prefs.getUShort("pumpMaxS", PUMP_DEFAULT_S), 1, PUMP_MAX_S);
+  loadSchedule("schLamp", st.lampSch);
+  loadSchedule("schMusic", st.musicSch);
+
+  dfApplyVolume();
+  dfSend(0x48);  // minta jumlah file, sekaligus cek DFPlayer hidup
+  readSensor();
+
+  wifiBegin();
+  setupServer();
+  Serial.println("Ketik ? untuk daftar perintah Serial");
+}
+
+void loop() {
+  server.handleClient();
+  if (st.portal) dns.processNextRequest();
+  wifiLoop();
+  dfPoll();
+
+  if (Serial.available()) serialCommand(Serial.read());
+
+  if (st.pumpOn && pumpRemainingS() == 0) {
+    Serial.println("[pompa] batas waktu tercapai");
+    setPump(false);
+  }
+
+  static uint32_t lastSensor = 0;
+  if (millis() - lastSensor >= SENSOR_INTERVAL_MS) {
+    lastSensor = millis();
+    readSensor();
+  }
+
+  static uint32_t lastSync = 0;
+  if (millis() - lastSync >= SYNC_INTERVAL_MS) {
+    lastSync = millis();
+    serverSync();
+  }
+
+  static uint32_t lastSchedule = 0;
+  if (millis() - lastSchedule >= 5000) {
+    lastSchedule = millis();
+    runSchedule(st.lampSch, true);
+    runSchedule(st.musicSch, false);
+  }
+}

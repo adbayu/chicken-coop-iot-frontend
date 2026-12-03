@@ -5,18 +5,24 @@
   "type": "module",
   "description": "Backend Smart Poultry: auth, role, telemetri ESP32, kontrol aktuator",
   "engines": {
-    "node": ">=24"
+    "node": ">=22.12"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/server.mjs",
-    "dev": "node --watch --env-file-if-exists=.env src/server.mjs",
-    "seed:admin": "node --env-file-if-exists=.env scripts/seed-admin.mjs",
-    "test": "node --env-file-if-exists=.env --test --test-concurrency=1 tests/"
+    "start": "node --env-file-if-exists=.env dist/src/server.js",
+    "dev": "npm run build && node --env-file-if-exists=.env dist/src/server.js",
+    "seed:admin": "node --env-file-if-exists=.env dist/scripts/seed-admin.js",
+    "test": "npm run build && node --env-file-if-exists=.env --test --test-concurrency=1 dist/tests/api.test.js",
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').copyFileSync('src/schema.sql','dist/src/schema.sql')\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
     "@fastify/static": "^11.0.0",
     "fastify": "^5.12.8",
     "mysql2": "^3.26.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

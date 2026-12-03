@@ -1,4 +1,6 @@
-import type { getHomeDashboardModel } from './state.ts';
+import type { getDashboardModel, toChartSeries } from './state.ts';
+
+export type PageId = 'login' | 'signup' | 'home' | 'monitor' | 'controls' | 'camera' | 'notifications' | 'profile';
 
 /** Fungsi pembantu markup yang dilewatkan main.ts ke modul tampilan (juga ditiru di test). */
 export interface RenderHelpers {
@@ -9,14 +11,9 @@ export interface RenderHelpers {
   trendChart: (title: string, values: number[], labels: string[], unit: string, color: string) => string;
 }
 
-export type HomeDashboardModel = ReturnType<typeof getHomeDashboardModel>;
+export type HomeDashboardModel = ReturnType<typeof getDashboardModel>;
 
-/** Subset yang dipakai tampilan monitor: pembacaan sensor + deret grafik. */
-export type MonitorDashboardModel = Pick<
-  HomeDashboardModel,
-  'temperatureC' | 'humidityPercent' | 'feedLabel' | 'valveLabel' | 'lightingLabel' | 'musicLabel' | 'musicVolume'
-> & {
-  temperatureSeries: number[];
-  humiditySeries: number[];
-  chartLabels: string[];
+export type MonitorDashboardModel = HomeDashboardModel & {
+  temperature: ReturnType<typeof toChartSeries>;
+  humidity: ReturnType<typeof toChartSeries>;
 };

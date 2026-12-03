@@ -2,8 +2,8 @@
 // Tanpa ADMIN_PASSWORD, kata sandi acak ditulis ke data/admin-credentials.txt (jangan di-commit).
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { openDb } from '../src/db.mjs';
-import { createUser } from '../src/auth.mjs';
+import { openDb } from '../src/db.js';
+import { createUser } from '../src/auth.js';
 
 const { ADMIN_EMAIL, ADMIN_NAME = 'Admin', ADMIN_PASSWORD, DATABASE_URL } = process.env;
 if (!ADMIN_EMAIL || !DATABASE_URL) {

@@ -115,7 +115,7 @@ body::before {
 }
 .surface-card, .sensor-card, .trend-card, .monitor-card, .quick-menu-tile { background: var(--surface); }
 .environment-reading, .module-icon, .control-icon, .action-button, .small-action,
-.state-pill, .button-state, .connection-state, .demo-badge,
+.state-pill, .button-state, .connection-state,
 .time-theme-readout, .time-theme-readout.is-manual, .theme-mode-toggle,
 .notification-shortcut, .profile-shortcut {
   border-width: 1px;
@@ -146,15 +146,14 @@ body::before {
 .status-tag, .event-type { color: var(--neutral-fg, var(--neutral-pill-fg)); background: var(--neutral-pill-bg); border-color: var(--line); }
 .tone-water { color: var(--active-pill-fg); background: var(--active-pill-bg); border-color: var(--active-pill-border); }
 .tone-warm { color: var(--secondary-fg); background: var(--secondary-bg); border-color: var(--secondary-border); }
-.preview-notice, .simulation-notice, .demo-alert {
+.preview-notice, .simulation-notice {
   color: var(--ink);
   background: var(--secondary-bg);
   border-color: var(--secondary-border);
 }
-.preview-notice p, .simulation-notice p, .demo-alert p, .demo-alert a { color: var(--muted); }
+.preview-notice p, .simulation-notice p p a { color: var(--muted); }
 .simulation-notice { background: var(--active-pill-bg); border-color: var(--active-pill-border); }
 .simulation-notice > .icon { color: var(--pine-soft); }
-.demo-label { color: var(--secondary-fg); background: var(--secondary-bg); border-color: var(--secondary-border); }
 .color-option, .filter-button { color: var(--ink); background: var(--surface); border-color: var(--line); border-radius: 6px; }
 .color-option:has(input:checked), .filter-button.is-selected { color: var(--pine); border-color: var(--pine-soft); background: var(--active-pill-bg); }
 .filter-button:hover { background: var(--surface-hover); }
@@ -165,14 +164,13 @@ body::before {
 .environment-masthead .environment-reading { min-height: 0; padding: 0; border: 0; background: none; }
 
 /* ---------- chip / pill ala admin ---------- */
-.state-pill, .status-tag, .demo-badge {
+.state-pill, .status-tag {
   min-height: 21px;
   padding: 0 8px;
   border-radius: var(--r-pill);
   font-size: 10px;
   font-weight: 680;
 }
-.demo-badge { min-height: 26px; padding: 0 10px; font-size: 10px; letter-spacing: 0; }
 .state-pill.tone-active { border-color: var(--active-pill-border); }
 
 /* ---------- tombol ---------- */
@@ -334,3 +332,7 @@ body::before {
   .page-context h1 { color: var(--ink); letter-spacing: -.3px; }
   .menu-toggle { border-radius: 6px; border-color: var(--line); color: var(--ink); }
 }
+
+#coop-picker { min-height: 38px; max-width: 220px; padding: 0 10px; border: 1px solid var(--ds-line); border-radius: var(--ds-r-md); color: var(--ds-ink); background: var(--ds-surface); font: inherit; font-size: var(--ds-fs-sm); }
+
+#music-track { width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid var(--ds-line); border-radius: var(--ds-r-md); color: var(--ds-ink); background: var(--ds-surface); font: inherit; font-size: var(--ds-fs-sm); }

@@ -1,6 +1,6 @@
 # Design direction: Smart Poultry
 
-Status: UI pengguna untuk prototipe front-end. Identitas final dan detail koneksi IoT menyusul.
+Status: UI tersambung ke backend `/api/v1` dan perangkat ESP32-C3.
 
 ## Design Read
 
@@ -47,19 +47,19 @@ Pustaka: [lottie-web](https://github.com/airbnb/lottie-web) 5.13.0 build **light
 - Animasi dibuat oleh [`scripts/build-lottie.ts`](scripts/build-lottie.ts) → `src/assets/lottie/*.json` (3–5 KB per berkas; kanvas 64×64, 30 fps, 2 dtk berulang; frame 0 = pose diam). Ubah generator lalu jalankan `npm run build:lottie`.
 - Warna bentuk diberi kelas `lt-*` yang dipetakan ke token di [`src/lottie.css`](src/lottie.css), jadi animasi otomatis ikut siang/sore/malam dan tetap di palet.
 - Dua mode ([`src/lottie.ts`](src/lottie.ts)): `state` (berputar saat aktif, mis. valve terbuka, lampu menyala) dan `hover` (sekali saat kartu di-hover/fokus atau pertama terlihat). `prefers-reduced-motion` hanya menampilkan frame 0. Ikon SVG biasa tetap tampil bila pustaka/JSON gagal dimuat.
-- Dipakai di: kontrol panel pengguna (valve, lampu, musik) dan landing (6 kartu fitur + 3 toggle demo).
+- Dipakai di: kontrol panel pengguna (pompa, lampu, musik) dan landing (kartu fitur).
 - Menambah animasi: tambah fungsi di generator, jalankan `npm run build:lottie`, pasang `lottieSlot('nama', …)` atau `data-lottie="nama"`. `tests/lottie.test.ts` menolak JSON basi, larik keyframe yang rusak (penyebab NaN), kelas warna tak dikenal, dan nama yang tak ada berkasnya.
 
 ## Product scope
 
 - Front-end ini hanya untuk role pengguna. Halaman dan panel admin tidak termasuk.
-- Login/pendaftaran adalah prototipe lokal: memakai hash PBKDF2 jika Web Crypto tersedia; tanpa Web Crypto, mode demo tidak memverifikasi kata sandi. Tombol pratinjau demo membuka aplikasi tanpa kredensial. Tidak untuk autentikasi produksi.
+- Login/pendaftaran memakai sesi cookie HttpOnly dari backend. Tidak ada akun bawaan.
 - Navigasi ponsel memakai tab bawah untuk Beranda, Monitoring, Kontrol, Kamera, Notifikasi, dan Profil. Layar lebar memakai sidebar.
 - Monitoring menampilkan suhu, kelembapan, status pakan, valve air, dan lampu.
 - Valve memiliki kontrol buka/tutup. Lampu menggunakan satu mode tetap: merah + warm white, tanpa pemilih warna.
 - Musik klasik memiliki toggle dan input volume angka, tanpa slider.
 - Kamera hanya menampilkan foto pratinjau statis dengan label belum terhubung. YOLO, sensor berat/debit, dan riwayat tidak ditampilkan pada versi ini.
-- Badge DEMO tunggal menandai fixture data pada semua halaman. Badge lain yang mengulang label demo tidak digunakan.
+- Tanpa data contoh: bila belum ada laporan perangkat, tampilkan "—" atau keadaan kosong.
 - Jam mengikuti waktu lokal perangkat dan diperbarui berkala. Periode otomatis: Siang 06:00–16:59, Sore 17:00–19:59, Malam 20:00–05:59. Sore memakai warna hangat; malam memakai palet Nocturne.
 - Preferensi tema Otomatis, Terang, atau Gelap disimpan lokal. Tombol Dark Mode mengubah mode saat ini; kontrol Otomatis mengembalikan pergantian tema berdasarkan jam.
 

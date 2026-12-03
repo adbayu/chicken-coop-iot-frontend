@@ -1,42 +1,29 @@
-import {
-  createInitialState,
-  getHomeDashboardModel,
-  loginUser,
-  logoutUser,
-  markAllNotificationsRead,
-  markNotificationRead,
-  normalizePage,
-  setMusicVolume,
-  toggleControl,
-  unreadCount,
-  updateProfile,
-} from './state.ts';
-import { getDemoLoginStatus, isValidDemoEmail } from './auth-demo.ts';
-import { createAccountSession, navigateToAppRoute, resetDemoAccountSession, startDemoPreview, validateSignupInput } from './auth-flow.ts';
-import { loadDemoAccounts, saveDemoAccounts } from './account-storage.ts';
 import { renderHomeDashboard } from './home-dashboard.ts';
 import { renderMonitorDashboard } from './monitor-dashboard.ts';
 import { getTimeTheme, normalizeThemePreference } from './time-theme.ts';
 import { attachScrollReveal } from './scroll-reveal.ts';
 import { hydrateLottie, lottieSlot } from './lottie.ts';
 import { attachFeatureEntryCards, shouldPlayFeatureEntry } from './feature-entry.ts';
+import { api, ApiError, MUSIC_TRACKS, type CoopSummary, type Dashboard, type TelemetryPoint, type User } from './api.ts';
+import { ACTUATOR_OF, getDashboardModel, normalizePage, parseVolume, toChartSeries, type ControlKey } from './state.ts';
 
 const app = document.querySelector<HTMLElement>('#app')!;
 const liveAnnouncer = document.querySelector<HTMLElement>('#live-announcer');
 
-const errorMessage = (error: unknown): string => (error instanceof Error ? errorMessage(error) : String(error));
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 /** Kolom form bernama; null bila tidak ada. */
 const field = (form: HTMLFormElement, name: string) => form.elements.namedItem(name) as HTMLInputElement | null;
 let scrollRevealCleanup = () => {};
 let lastRenderedPageId: string | null = null;
-const ACCOUNT_STORAGE_KEY = 'kandang-user-accounts-v1';
-const persistentAccountStorage = getBrowserStorage('localStorage');
-const legacyAccountStorage = getBrowserStorage('sessionStorage');
-let state = createInitialState();
-let accounts = loadDemoAccounts(persistentAccountStorage, {
-  legacyStorage: legacyAccountStorage,
-  legacyKey: ACCOUNT_STORAGE_KEY,
-});
+
+let user: User | null = null;
+let coops: CoopSummary[] = [];
+let coopId = '';
+let dashboard: Dashboard | null = null;
+let history: TelemetryPoint[] = [];
+let loadError = '';
+/** Perintah yang masih menunggu perangkat, per tombol. */
+const pending = new Set<ControlKey>();
 const THEME_PREFERENCE_STORAGE_KEY = 'smart-poultry-theme-preference-v1';
 let themePreference = readSavedThemePreference();
 
@@ -44,9 +31,9 @@ interface PageDef { id: string; label: string; mobileLabel: string; icon: string
 
 const pages: PageDef[] = [
   { id: 'home', label: 'Beranda', mobileLabel: 'Home', icon: 'home', title: 'Ringkasan kandang', subtitle: 'Kondisi ayam dan perangkat.' },
-  { id: 'monitor', label: 'Monitoring', mobileLabel: 'Pantau', icon: 'activity', title: 'Monitoring', subtitle: 'Udara, pakan, air, dan lampu.' },
-  { id: 'controls', label: 'Kontrol', mobileLabel: 'Kontrol', icon: 'sliders', title: 'Kontrol kandang', subtitle: 'Valve air, lampu, dan musik.' },
-  { id: 'camera', label: 'Kamera', mobileLabel: 'Kamera', icon: 'camera', title: 'Kamera kandang', subtitle: 'Pratinjau area kandang.' },
+  { id: 'monitor', label: 'Monitoring', mobileLabel: 'Pantau', icon: 'activity', title: 'Monitoring', subtitle: 'Udara dan status perangkat.' },
+  { id: 'controls', label: 'Kontrol', mobileLabel: 'Kontrol', icon: 'sliders', title: 'Kontrol kandang', subtitle: 'Pompa air, lampu, dan musik.' },
+  { id: 'camera', label: 'Kamera', mobileLabel: 'Kamera', icon: 'camera', title: 'Kamera kandang', subtitle: 'Area kandang.' },
   { id: 'notifications', label: 'Notifikasi', mobileLabel: 'Notif.', icon: 'bell', title: 'Notifikasi', subtitle: 'Pemberitahuan kandang.' },
   { id: 'profile', label: 'Profil', mobileLabel: 'Profil', icon: 'user', title: 'Profil pengguna', subtitle: 'Informasi akun pengguna.' },
 ];
@@ -188,12 +175,6 @@ function applyTimeTheme(date = new Date()) {
   return theme;
 }
 
-function saveBrowserAccounts() {
-  if (!saveDemoAccounts(accounts, persistentAccountStorage)) {
-    showToast('Akun hanya tersedia selama halaman ini terbuka.');
-  }
-}
-
 function currentPage() {
   return normalizePage(window.location.hash.replace(/^#\/?/, ''));
 }
@@ -235,70 +216,73 @@ function navLink(page: PageDef, activePage: string, mobile = false): string {
   return `<a class="nav-link${active ? ' is-active' : ''}" href="#/${page.id}" data-page="${page.id}"${active ? ' aria-current="page"' : ''}>${icon(page.icon)}<span>${label}</span></a>`;
 }
 
+const model = () => getDashboardModel(user?.name ?? '', dashboard);
+
+function renderNoCoop(): string {
+  return `<div class="page-stack"><section class="surface-card"><div class="empty-state"><span class="empty-icon">${icon('info')}</span><h3>${loadError ? 'Data belum dapat dimuat' : 'Belum ada kandang'}</h3><p>${escapeHTML(loadError || 'Minta admin menautkan akun ini ke sebuah kandang.')}</p></div></section></div>`;
+}
+
 function renderHome() {
-  return renderHomeDashboard(getHomeDashboardModel(state), {
-    escapeHTML,
-    icon,
-    sectionHeading,
-    statePill,
-  });
+  if (!dashboard) return renderNoCoop();
+  return renderHomeDashboard(model(), { escapeHTML, icon, sectionHeading, statePill });
 }
 
 function renderMonitor() {
+  if (!dashboard) return renderNoCoop();
   return renderMonitorDashboard({
-    ...getHomeDashboardModel(state),
-    temperatureSeries: state.chartSeries.temperature,
-    humiditySeries: state.chartSeries.humidity,
-    chartLabels: state.chartSeries.labels,
-  }, {
-    icon,
-    sectionHeading,
-    statePill,
-    trendChart,
-  });
+    ...model(),
+    temperature: toChartSeries(history, 'temperatureC'),
+    humidity: toChartSeries(history, 'humidityPercent'),
+  }, { escapeHTML, icon, sectionHeading, statePill, trendChart });
+}
+
+function controlButton(key: ControlKey, label: string, tone: string, on: boolean): string {
+  const busy = pending.has(key);
+  return `<button class="action-button ${tone}${on ? ' is-active' : ''}" type="button" data-action="toggle-control" data-key="${key}" aria-label="${label}" aria-pressed="${on}"${busy ? ' disabled aria-busy="true"' : ''}><span>${label}</span><span class="button-state">${busy ? 'Menunggu perangkat…' : on ? 'Matikan' : 'Nyalakan'}</span></button>`;
 }
 
 function renderControls() {
-  return `<div class="page-stack"><figure class="controls-scene-strip"><img src="./src/assets/stitch/coop-controls.jpg" alt="Pratinjau kandang ayam dengan tenggeran dan tempat pakan"><figcaption>Area tenggeran dan pakan</figcaption></figure><div class="control-grid">
-    <article class="surface-card control-card"><div class="control-card-head"><span class="control-icon water-icon">${lottieSlot('droplet', { active: state.controls.waterValve, fallback: icon('water') })}</span><span class="control-kicker">Air minum</span></div><h2>Valve air</h2><p class="control-description">Buka atau tutup aliran air minum.</p>
-      <div class="control-state-line"><span>Status valve</span><strong>${state.controls.waterValve ? 'Terbuka' : 'Tertutup'}</strong></div>
-      <button class="action-button action-water${state.controls.waterValve ? ' is-active' : ''}" type="button" data-action="toggle-control" data-key="waterValve" aria-label="Valve air minum" aria-pressed="${state.controls.waterValve}"><span>Valve air minum</span><span class="button-state">${state.controls.waterValve ? 'Terbuka' : 'Tertutup'}</span></button>
+  if (!dashboard) return renderNoCoop();
+  const view = model();
+  const { waterPump, lighting, music } = dashboard.actuators;
+  return `<div class="page-stack"><figure class="controls-scene-strip"><img src="./src/assets/stitch/coop-controls.jpg" alt="Ilustrasi kandang ayam dengan tenggeran dan tempat pakan"><figcaption>${escapeHTML(view.coopName)} · ${view.connectionLabel}</figcaption></figure><div class="control-grid">
+    <article class="surface-card control-card"><div class="control-card-head"><span class="control-icon water-icon">${lottieSlot('droplet', { active: waterPump.on, fallback: icon('water') })}</span><span class="control-kicker">Air minum</span></div><h2>Pompa air</h2><p class="control-description">Nyalakan atau matikan pompa air.</p>
+      <div class="control-state-line"><span>Status pompa</span><strong>${view.pumpLabel}</strong></div>
+      ${controlButton('waterPump', 'Pompa air', 'action-water', waterPump.on)}
     </article>
-    <article class="surface-card control-card"><div class="control-card-head"><span class="control-icon light-icon">${lottieSlot('bulb', { active: state.controls.lighting, fallback: icon('light') })}</span><span class="control-kicker">Pencahayaan</span></div><h2>Lampu kandang</h2><p class="control-description">Mode cahaya tetap: merah + warm white.</p>
-      <div class="control-state-line"><span>Mode cahaya</span><strong>Merah + warm white</strong></div>
-      <button class="action-button action-neutral${state.controls.lighting ? ' is-active' : ''}" type="button" data-action="toggle-control" data-key="lighting" aria-label="Lampu kandang" aria-pressed="${state.controls.lighting}"><span>Lampu kandang</span><span class="button-state">${state.controls.lighting ? 'Menyala' : 'Mati'}</span></button>
+    <article class="surface-card control-card"><div class="control-card-head"><span class="control-icon light-icon">${lottieSlot('bulb', { active: lighting.on, fallback: icon('light') })}</span><span class="control-kicker">Pencahayaan</span></div><h2>Lampu kandang</h2><p class="control-description">Nyalakan atau matikan lampu kandang.</p>
+      <div class="control-state-line"><span>Status lampu</span><strong>${view.lightingLabel}</strong></div>
+      ${controlButton('lighting', 'Lampu kandang', 'action-neutral', lighting.on)}
     </article>
-    <article class="surface-card control-card music-control-card"><div class="control-card-head"><span class="control-icon music-icon">${lottieSlot('music', { active: state.controls.music, fallback: icon('music') })}</span><span class="control-kicker">Audio</span></div><h2>Musik klasik</h2><p class="control-description">Atur pemutar dan volume musik.</p>
-      <div class="control-state-line"><span>Status musik</span><strong>${state.controls.music ? 'Menyala' : 'Mati'}</strong></div>
-      <button class="action-button action-neutral${state.controls.music ? ' is-active' : ''}" type="button" data-action="toggle-control" data-key="music" aria-label="Musik klasik" aria-pressed="${state.controls.music}"><span>Musik klasik</span><span class="button-state">${state.controls.music ? 'Menyala' : 'Mati'}</span></button>
-      <form class="volume-form" id="volume-form"><label for="music-volume">Volume (%)</label><div class="volume-row"><input id="music-volume" name="volume" type="number" inputmode="numeric" min="0" max="100" step="1" value="${state.musicVolume}" required><button class="small-action" type="submit">Simpan volume</button></div></form>
+    <article class="surface-card control-card music-control-card"><div class="control-card-head"><span class="control-icon music-icon">${lottieSlot('music', { active: music.on, fallback: icon('music') })}</span><span class="control-kicker">Audio</span></div><h2>Musik kandang</h2><p class="control-description">Atur pemutar dan volume musik.</p>
+      <div class="control-state-line"><span>Status musik</span><strong>${view.musicLabel}</strong></div>
+      ${controlButton('music', 'Musik kandang', 'action-neutral', music.on)}
+      <div class="volume-form"><label for="music-track">Lagu</label><div class="volume-row"><select id="music-track"${pending.has('music') ? ' disabled' : ''}>${MUSIC_TRACKS.map((name, i) => `<option value="${i + 1}"${(music.track ?? 1) === i + 1 ? ' selected' : ''}>${name}</option>`).join('')}</select></div></div>
+      <form class="volume-form" id="volume-form"><label for="music-volume">Volume (%)</label><div class="volume-row"><input id="music-volume" name="volume" type="number" inputmode="numeric" min="0" max="100" step="1" value="${music.volume ?? 50}" required><button class="small-action" type="submit">Kirim volume</button></div></form>
     </article>
   </div></div>`;
 }
 
 function renderCamera() {
-  return `<div class="page-stack"><section class="surface-card camera-view-card">${sectionHeading('Kamera kandang', 'Pratinjau area kandang.')}
-    <div class="camera-viewfinder camera-viewfinder-photo"><img class="camera-view-image" src="./src/assets/stitch/coop-camera.jpg" alt="Pratinjau kandang ayam dengan area pakan dan minum"><div class="camera-photo-label"><span class="state-dot" aria-hidden="true"></span><strong>Kamera belum terhubung</strong></div></div>
+  return `<div class="page-stack"><section class="surface-card camera-view-card">${sectionHeading('Kamera kandang', 'Area kandang.')}
+    <div class="empty-state"><span class="empty-icon">${icon('camera')}</span><h3>Kamera belum tersedia</h3><p>Belum ada kamera yang terhubung ke sistem.</p></div>
   </section></div>`;
 }
 
 function renderNotifications() {
-  const unread = unreadCount(state);
-  return `<div class="page-stack"><section class="surface-card notifications-card">${sectionHeading('Pemberitahuan kandang', `${unread} belum dibaca.`, unread ? '<button class="small-action" type="button" data-action="mark-all-read">Tandai semua dibaca</button>' : '')}
-    <div class="notification-list">${state.notifications.map((item) => `<article class="notification-item${item.read ? ' is-read' : ' is-unread'}"><span class="notification-icon">${icon(item.kind === 'feed' ? 'feed' : item.kind === 'control' ? 'light' : 'activity')}</span><div class="notification-copy"><strong>${escapeHTML(item.title)}</strong><p>${escapeHTML(item.message)}</p><time>${escapeHTML(item.time)}</time></div>${item.read ? statePill('Dibaca') : `<button class="small-action" type="button" data-action="mark-read" data-notification-id="${escapeHTML(item.id)}">Tandai dibaca</button>`}</article>`).join('')}</div>
-    ${state.notifications.length ? '' : `<div class="empty-state"><span class="empty-icon">${icon('bell')}</span><h3>Belum ada pemberitahuan</h3><p>Pemberitahuan baru akan muncul di sini.</p></div>`}
+  return `<div class="page-stack"><section class="surface-card notifications-card">${sectionHeading('Pemberitahuan kandang', 'Peringatan dari kandang.')}
+    <div class="empty-state"><span class="empty-icon">${icon('bell')}</span><h3>Belum tersedia</h3><p>Pemberitahuan otomatis belum diaktifkan di server.</p></div>
   </section></div>`;
 }
 
 function renderProfile() {
-  const name = escapeHTML(state.profile.name);
-  const email = escapeHTML(state.profile.email);
-  const phone = escapeHTML(state.profile.phone);
-  const displayName = escapeHTML(state.profile.name || 'Pengguna');
-  const initial = escapeHTML((state.profile.name || 'P').slice(0, 1).toUpperCase());
-  return `<div class="page-stack"><section class="profile-summary surface-card"><span class="profile-avatar" aria-hidden="true">${initial}</span><div><p class="eyebrow">Akun pengguna</p><h2>${displayName}</h2><p>${email || 'Email belum diisi'}</p></div><span class="role-pill">Pengguna</span></section>
+  const name = escapeHTML(user?.name);
+  const email = escapeHTML(user?.email);
+  const phone = escapeHTML(user?.phone);
+  const initial = escapeHTML((user?.name || 'P').slice(0, 1).toUpperCase());
+  return `<div class="page-stack"><section class="profile-summary surface-card"><span class="profile-avatar" aria-hidden="true">${initial}</span><div><p class="eyebrow">Akun pengguna</p><h2>${name}</h2><p>${email}</p></div><span class="role-pill">${user?.role === 'admin' ? 'Admin' : 'Pengguna'}</span></section>
     <section class="surface-card profile-form-card">${sectionHeading('Informasi profil', 'Perbarui data akun pengguna.')}
-      <form id="profile-form" class="profile-form"><div class="form-field"><label for="profile-name">Nama</label><input id="profile-name" name="name" type="text" maxlength="80" value="${name}" required></div><div class="form-field"><label for="profile-email">Email</label><input id="profile-email" name="email" type="email" value="${email}" required></div><div class="form-field"><label for="profile-phone">Nomor telepon</label><input id="profile-phone" name="phone" type="tel" maxlength="30" value="${phone}"></div><p id="profile-message" class="form-message" role="status" aria-live="polite"></p><div class="form-actions"><button class="primary-button" type="submit">Simpan profil</button><button class="secondary-button" type="button" data-action="logout">Keluar akun</button></div></form>
+      <form id="profile-form" class="profile-form"><div class="form-field"><label for="profile-name">Nama</label><input id="profile-name" name="name" type="text" maxlength="80" value="${name}" required></div><div class="form-field"><label for="profile-email">Email</label><input id="profile-email" name="email" type="email" value="${email}" readonly></div><div class="form-field"><label for="profile-phone">Nomor telepon</label><input id="profile-phone" name="phone" type="tel" maxlength="30" value="${phone}"></div><p id="profile-message" class="form-message" role="status" aria-live="polite"></p><div class="form-actions"><button class="primary-button" type="submit">Simpan profil</button><button class="secondary-button" type="button" data-action="logout">Keluar akun</button></div></form>
     </section></div>`;
 }
 
@@ -311,13 +295,6 @@ const renderers = {
   profile: renderProfile,
 };
 
-function renderDemoCryptoNotice() {
-  const cryptoAvailable = Boolean(globalThis.crypto?.subtle && globalThis.crypto?.getRandomValues);
-  return cryptoAvailable
-    ? ''
-    : '<p class="login-footnote">Mode demo: kata sandi tidak diverifikasi pada koneksi ini. Untuk autentikasi nyata, gunakan HTTPS dan backend.</p>';
-}
-
 /* ---------- panggung auth (login & daftar) ---------- */
 
 function authBrandPanel({ eyebrow, headline, lede, facts }: { eyebrow: string; headline: string; lede: string; facts: [string, string][] }): string {
@@ -328,7 +305,6 @@ function authBrandPanel({ eyebrow, headline, lede, facts }: { eyebrow: string; h
         <span class="auth-brand-word"><b>Smart Poultry</b><small>Monitoring kandang</small></span>
       </a>
       <div class="auth-brand-tools">
-        <span class="demo-badge" aria-label="Mode demo">DEMO</span>
         ${renderTimeThemeControls()}
       </div>
     </div>
@@ -341,19 +317,7 @@ function authBrandPanel({ eyebrow, headline, lede, facts }: { eyebrow: string; h
         ${facts.map(([value, label]) => `<li><b>${value}</b><span>${label}</span></li>`).join('')}
       </ul>
     </div>
-
-    <p class="auth-brand-foot">Prototipe front-end · data simulasi</p>
   </section>`;
-}
-
-function authSocialRow() {
-  return `<div class="auth-alt">
-    <span class="auth-alt-label">atau coba tanpa akun</span>
-    <div class="auth-alt-actions">
-      <button class="auth-alt-btn" type="button" data-action="demo-preview">${icon('user')}Pengguna demo</button>
-      <a class="auth-alt-btn" href="./admin.html" data-admin-demo>${icon('sliders')}Admin demo</a>
-    </div>
-  </div>`;
 }
 
 function renderLogin() {
@@ -361,8 +325,8 @@ function renderLogin() {
     ${authBrandPanel({
       eyebrow: 'Monitoring kandang',
       headline: 'Pantau kandang ayam dari satu layar.',
-      lede: 'Suhu, kelembapan, pakan, air minum, pencahayaan, dan kamera kandang — terbaca dalam sekali lihat.',
-      facts: [['12', 'ekor tercatat'], ['3', 'kandang'], ['24/7', 'pemantauan']],
+      lede: 'Suhu, kelembapan, pompa air, lampu, dan musik kandang — terbaca dalam sekali lihat.',
+      facts: [['SHT30', 'sensor udara'], ['ESP32', 'perangkat kandang'], ['24/7', 'pemantauan']],
     })}
 
     <section class="auth-panel">
@@ -398,10 +362,8 @@ function renderLogin() {
           </button>
         </form>
 
-        ${renderDemoCryptoNotice()}
-        ${authSocialRow()}
-
         <p class="auth-switch">Belum punya akun? <a href="#/signup" data-page="signup">Buat akun</a></p>
+        <p class="auth-switch">Pengelola kandang? <a href="./admin.html">Masuk panel admin</a></p>
       </div>
     </section>
   </main><div class="toast" id="toast" role="status" aria-live="polite"></div>`;
@@ -413,7 +375,7 @@ function renderSignup() {
       eyebrow: 'Akun pengguna',
       headline: 'Buat akun kandang.',
       lede: 'Daftarkan profil pengguna untuk membuka halaman pemantauan dan kontrol kandang.',
-      facts: [['Gratis', 'tanpa kartu'], ['Lokal', 'tersimpan di browser'], ['Aman', 'kata sandi di-hash']],
+      facts: [['Gratis', 'tanpa kartu'], ['Server', 'data tersimpan'], ['Aman', 'kata sandi di-hash']],
     })}
 
     <section class="auth-panel">
@@ -464,15 +426,12 @@ function renderSignup() {
             </div>
           </div>
           <p id="signup-message" class="form-message" role="status" aria-live="polite"></p>
-          <button id="reset-demo-account" class="auth-reset" type="button" data-action="reset-demo-account" hidden>Ganti akun demo dan masuk</button>
           <button class="auth-submit" type="submit">
             Buat akun pengguna
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13M12.5 5.5 19 12l-6.5 6.5"/></svg>
           </button>
         </form>
 
-        <p class="auth-hint">Akun demo tersimpan secara lokal di browser ini.</p>
-        ${renderDemoCryptoNotice()}
         <p class="auth-switch">Sudah punya akun? <a href="#/login" data-page="login">Masuk</a></p>
       </div>
     </section>
@@ -480,8 +439,12 @@ function renderSignup() {
 }
 
 function renderNotificationBell() {
-  const count = unreadCount(state);
-  return `<a class="notification-shortcut" href="#/notifications" data-page="notifications" aria-label="Notifikasi, ${count} belum dibaca">${icon('bell')}<span class="notification-shortcut-label">Notifikasi</span>${count ? `<span class="notification-count">${count}</span>` : ''}</a>`;
+  return `<a class="notification-shortcut" href="#/notifications" data-page="notifications" aria-label="Notifikasi">${icon('bell')}<span class="notification-shortcut-label">Notifikasi</span></a>`;
+}
+
+function renderCoopPicker(): string {
+  if (coops.length < 2) return '';
+  return `<select id="coop-picker" aria-label="Pilih kandang">${coops.map((c) => `<option value="${escapeHTML(c.id)}"${c.id === coopId ? ' selected' : ''}>${escapeHTML(c.name)}</option>`).join('')}</select>`;
 }
 
 function renderNavigation(activePage: string, mobile = false): string {
@@ -494,7 +457,7 @@ function renderNavigation(activePage: string, mobile = false): string {
 
 function renderSidebarFoot() {
   const dark = getTimeTheme(new Date(), themePreference).colorMode === 'dark';
-  const displayName = state.profile.name || 'Pengguna';
+  const displayName = user?.name || 'Pengguna';
   const initials = displayName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   return `<div class="sidebar-foot">
     <button class="nav-link sidebar-action" type="button" data-action="toggle-dark-mode" title="Ganti tema">${icon(dark ? 'sun' : 'moon')}<span>Tema ${dark ? 'Gelap' : 'Terang'}</span></button>
@@ -509,11 +472,11 @@ function renderApp() {
   applyTimeTheme();
   let pageId = currentPage();
   const publicRoute = pageId === 'login' || pageId === 'signup';
-  if (!state.isAuthenticated && !publicRoute) {
+  if (!user && !publicRoute) {
     window.location.hash = '#/login';
     return;
   }
-  if (state.isAuthenticated && publicRoute) {
+  if (user && publicRoute) {
     window.location.hash = '#/home';
     return;
   }
@@ -530,7 +493,7 @@ function renderApp() {
   }
   const page = pages.find((item) => item.id === pageId) || pages[0];
   app.innerHTML = `<div class="app-shell"><aside class="sidebar" aria-label="Navigasi pengguna"><a class="brand" href="#/home" data-page="home"><span class="brand-name">Smart Poultry</span><span class="brand-caption">Monitoring ayam</span></a><div class="sidebar-label">Menu pengguna</div><nav class="nav-list">${renderNavigation(pageId)}</nav>${renderSidebarFoot()}</aside>
-    <div class="main-area"><header class="topbar"><div class="page-context"><p>Monitoring kandang</p><h1 id="page-title" tabindex="-1">${page.title}</h1><span>${page.subtitle}</span></div><div class="topbar-meta"><span class="demo-badge" aria-label="Mode demo">DEMO</span>${pageId === 'home' ? '' : `<div class="connection-state"><span class="status-mark" aria-hidden="true"></span><span>${escapeHTML(getHomeDashboardModel(state).connectionLabel)}</span></div>`}${renderTimeThemeControls()}${renderNotificationBell()}<a class="profile-shortcut" href="#/profile" data-page="profile" aria-label="Buka profil">${icon('user')}</a></div></header><main class="page-content" id="main-content" tabindex="-1">${renderers[pageId]()}</main></div>
+    <div class="main-area"><header class="topbar"><div class="page-context"><p>Monitoring kandang</p><h1 id="page-title" tabindex="-1">${page.title}</h1><span>${page.subtitle}</span></div><div class="topbar-meta">${renderCoopPicker()}${pageId === 'home' ? '' : `<div class="connection-state"><span class="status-mark" aria-hidden="true"></span><span>${model().connectionLabel}</span></div>`}${renderTimeThemeControls()}${renderNotificationBell()}<a class="profile-shortcut" href="#/profile" data-page="profile" aria-label="Buka profil">${icon('user')}</a></div></header><main class="page-content" id="main-content" tabindex="-1">${renderers[pageId]()}</main></div>
     <nav class="bottom-nav" aria-label="Navigasi utama">${renderNavigation(pageId, true)}</nav><div class="toast" id="toast" role="status" aria-live="polite"></div></div>`;
   hydrateLottie(app);
   const mainContent = document.querySelector<HTMLElement>('#main-content');
@@ -559,174 +522,155 @@ function showFormMessage(id: string, message: string): void {
   if (element) element.textContent = message;
 }
 
-async function submitLogin(form: HTMLFormElement) {
-  const emailInput = field(form, 'email');
-  const emailValue = String(emailInput?.value ?? '').trim();
-  if (!emailValue) {
-    showFormMessage('login-message', 'Masukkan alamat email.');
-    emailInput?.focus();
-    return;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function endSession(): void {
+  user = null; coops = []; coopId = ''; dashboard = null; history = []; loadError = '';
+  pending.clear();
+}
+
+/** 401 = sesi habis: kembali ke halaman masuk. Selain itu kembalikan pesan untuk ditampilkan. */
+function handleError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 401 && user) {
+    endSession();
+    window.location.hash = '#/login';
   }
-  if (!isValidDemoEmail(emailValue)) {
-    showFormMessage('login-message', 'Format email tidak valid. Tanda @ harus berada di antara nama dan domain.');
-    emailInput?.focus();
+  return errorMessage(error);
+}
+
+let refreshing = false;
+
+async function loadCoop(): Promise<void> {
+  if (!coopId) return;
+  const wanted = coopId;
+  const [next, telemetry] = await Promise.all([api.dashboard(wanted), api.telemetry(wanted, new Date(Date.now() - 30 * 60_000))]);
+  if (wanted !== coopId || !user) return;
+  dashboard = next;
+  history = telemetry.points;
+  loadError = '';
+}
+
+async function loadSession(): Promise<void> {
+  const session = await api.me();
+  user = session.user;
+  coops = session.coops;
+  if (!coops.some((c) => c.id === coopId)) coopId = coops[0]?.id ?? '';
+  try {
+    await loadCoop();
+  } catch (error) {
+    loadError = handleError(error);
+  }
+}
+
+/** Render ulang hanya bila tidak sedang mengetik, supaya isian tidak hilang. */
+function renderIfIdle(): void {
+  const active = document.activeElement;
+  if (active instanceof HTMLInputElement || active instanceof HTMLSelectElement) return;
+  const focusKey = active instanceof HTMLElement ? active.dataset.key : undefined;
+  renderApp();
+  if (focusKey) app.querySelector<HTMLElement>(`[data-key="${focusKey}"]`)?.focus({ preventScroll: true });
+}
+
+async function refresh(): Promise<void> {
+  if (refreshing || !user || !coopId || document.hidden) return;
+  refreshing = true;
+  const before = JSON.stringify([dashboard, history.at(-1), loadError]);
+  try {
+    await loadCoop();
+  } catch (error) {
+    loadError = handleError(error);
+    if (dashboard) dashboard = { ...dashboard, connection: { ...dashboard.connection, online: false } };
+  } finally {
+    refreshing = false;
+  }
+  if (before !== JSON.stringify([dashboard, history.at(-1), loadError])) renderIfIdle();
+}
+
+/** Kirim perintah lalu tunggu konfirmasi perangkat (server mengedaluwarsakan setelah 60 detik). */
+async function runCommand(key: ControlKey, body: { on: boolean; volume?: number; track?: number }): Promise<void> {
+  if (!coopId || pending.has(key)) return;
+  const target = coopId;
+  pending.add(key);
+  renderApp();
+  let message: string;
+  try {
+    let { command } = await api.sendCommand(target, ACTUATOR_OF[key], body);
+    for (let attempt = 0; attempt < 35 && user && (command.status === 'pending' || command.status === 'sent'); attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      ({ command } = await api.command(command.id));
+    }
+    message = command.status === 'done' ? 'Perangkat menjalankan perintah.'
+      : command.status === 'failed' ? `Perangkat gagal: ${command.error ?? 'tanpa keterangan'}`
+        : 'Perangkat tidak merespons. Periksa daya dan Wi-Fi.';
+    await loadCoop();
+  } catch (error) {
+    message = handleError(error);
+  }
+  pending.delete(key);
+  renderIfIdle();
+  showToast(message);
+}
+
+async function withBusyForm(form: HTMLFormElement, messageId: string, task: () => Promise<void>): Promise<void> {
+  const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
+  form.setAttribute('aria-busy', 'true');
+  showFormMessage(messageId, 'Memproses…');
+  try {
+    await task();
+  } catch (error) {
+    showFormMessage(messageId, handleError(error));
+  } finally {
+    form.removeAttribute('aria-busy');
+    if (button?.isConnected) button.disabled = false;
+  }
+}
+
+async function enterApp(): Promise<void> {
+  await loadSession();
+  window.location.hash = '#/home';
+}
+
+async function submitLogin(form: HTMLFormElement) {
+  const email = String(field(form, 'email')?.value ?? '').trim().toLowerCase();
+  if (!EMAIL.test(email)) {
+    showFormMessage('login-message', 'Masukkan alamat email yang benar.');
+    field(form, 'email')?.focus();
     return;
   }
   if (!form.reportValidity()) return;
-  const data = new FormData(form);
-  const email = emailValue.toLowerCase();
-  const password = String(data.get('password') ?? '');
-  try {
-    const result = await getDemoLoginStatus(accounts, email, password);
-    if (result.status === 'not-found') {
-      showFormMessage('login-message', `Akun belum terdaftar pada alamat ini (${window.location.origin}). Gunakan alamat/port saat mendaftar, atau daftarkan akun di sini.`);
-      return;
-    }
-    if (result.status === 'wrong-password') {
-      showFormMessage('login-message', 'Email ditemukan, tetapi kata sandinya tidak cocok. Untuk akun demo, buka Buat akun dan pilih Ganti akun demo dan masuk.');
-      return;
-    }
-    const account = result.account!;
-    state = updateProfile(loginUser(state, email), account.profile);
-    navigateToAppRoute(window.location, renderApp, '#/home');
-    if (account.credential.mode === 'demo-unverified') {
-      showToast('Akun demo aktif; kata sandi tidak diverifikasi pada koneksi ini.');
-    }
-  } catch {
-    showFormMessage('login-message', 'Akun belum dapat dibuka. Periksa kembali email dan kata sandi.');
-  }
+  const password = field(form, 'password')?.value ?? '';
+  await withBusyForm(form, 'login-message', async () => {
+    await api.login(email, password);
+    await enterApp();
+  });
 }
 
 async function submitSignup(form: HTMLFormElement) {
-  const resetButton = document.querySelector<HTMLButtonElement>('#reset-demo-account');
-  if (resetButton) resetButton.hidden = true;
-  const data = new FormData(form);
-  const profile = {
-    name: data.get('name'),
-    email: String(data.get('email') ?? '').trim().toLowerCase(),
-    phone: data.get('phone'),
+  const value = (name: string) => String(field(form, name)?.value ?? '');
+  const invalid = (message: string, name: string) => {
+    showFormMessage('signup-message', message);
+    field(form, name)?.focus();
   };
-  const password = String(data.get('password') ?? '');
-  const confirmation = String(data.get('confirmPassword') ?? '');
-  const validation = validateSignupInput(profile, password, confirmation);
-  if (validation) {
-    const messages: Record<string, string> = {
-      'name-required': 'Masukkan nama pengguna.',
-      'email-invalid': 'Format email tidak valid. Tanda @ harus berada di antara nama dan domain.',
-      'password-too-short': 'Kata sandi minimal 8 karakter.',
-      'password-mismatch': 'Kata sandi belum sama.',
-    };
-    const fields: Record<string, HTMLInputElement | null> = {
-      'name-required': field(form, 'name'),
-      'email-invalid': field(form, 'email'),
-      'password-too-short': field(form, 'password'),
-      'password-mismatch': field(form, 'confirmPassword'),
-    };
-    showFormMessage('signup-message', messages[validation]);
-    fields[validation]?.focus();
-    return;
-  }
-  if (!form.reportValidity()) {
-    const invalidField = form.querySelector<HTMLElement>(':invalid');
-    showFormMessage('signup-message', 'Periksa kembali semua kolom yang wajib diisi.');
-    invalidField?.focus();
-    return;
-  }
-
-  const submitButton = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-  const originalLabel = submitButton?.textContent ?? 'Buat akun pengguna';
-  if (submitButton) {
-    submitButton.disabled = true;
-    submitButton.textContent = 'Membuat akun…';
-  }
-  form.setAttribute('aria-busy', 'true');
-  showFormMessage('signup-message', 'Membuat akun dan menyiapkan sesi masuk…');
-  try {
-    const result = await createAccountSession(state, accounts, profile, password, confirmation);
-    accounts = result.accounts;
-    saveBrowserAccounts();
-    state = result.state;
-    navigateToAppRoute(window.location, renderApp, result.route);
-    if (result.accounts[result.state.profile.email]?.credential.mode === 'demo-unverified') {
-      showToast('Akun demo dibuat; kata sandi tidak diverifikasi pada koneksi ini.');
-    }
-  } catch (error) {
-    const duplicate = errorMessage(error).includes('already exists');
-    if (duplicate && resetButton) resetButton.hidden = false;
-    const message = duplicate
-      ? 'Email sudah terdaftar dan kata sandinya tidak cocok. Gunakan akun yang ada atau reset akun demo lokal.'
-      : errorMessage(error).includes('passwords do not match')
-        ? 'Kata sandi belum sama.'
-        : errorMessage(error).includes('8 characters')
-          ? 'Kata sandi minimal 8 karakter.'
-          : errorMessage(error).includes('valid email')
-            ? 'Masukkan email yang benar.'
-            : errorMessage(error).includes('valid name')
-              ? 'Masukkan nama pengguna.'
-              : 'Akun belum dapat dibuat. Periksa data yang dimasukkan.';
-    showFormMessage('signup-message', message);
-  } finally {
-    form.removeAttribute('aria-busy');
-    if (submitButton?.isConnected) {
-      submitButton.disabled = false;
-      submitButton.textContent = originalLabel;
-    }
-  }
+  if (!value('name').trim()) return invalid('Masukkan nama pengguna.', 'name');
+  if (!EMAIL.test(value('email').trim())) return invalid('Masukkan email yang benar.', 'email');
+  if (value('password').length < 8) return invalid('Kata sandi minimal 8 karakter.', 'password');
+  if (value('password') !== value('confirmPassword')) return invalid('Kata sandi belum sama.', 'confirmPassword');
+  await withBusyForm(form, 'signup-message', async () => {
+    await api.register({ name: value('name').trim(), email: value('email').trim().toLowerCase(), phone: value('phone').trim(), password: value('password') });
+    await enterApp();
+  });
 }
 
-async function resetDemoAccountFromSignup() {
-  const form = document.querySelector<HTMLFormElement>('#signup-form');
-  if (!form || !form.reportValidity()) return;
-  const data = new FormData(form);
-  const password = String(data.get('password') ?? '');
-  const confirmation = String(data.get('confirmPassword') ?? '');
-  if (!window.confirm('Ganti akun demo lokal untuk email ini dengan data dan kata sandi baru?')) return;
-  try {
-    const result = await resetDemoAccountSession(state, accounts, {
-      name: data.get('name'),
-      email: data.get('email'),
-      phone: data.get('phone'),
-    }, password, confirmation);
-    accounts = result.accounts;
-    saveBrowserAccounts();
-    state = result.state;
-    navigateToAppRoute(window.location, renderApp, result.route);
-    if (result.accounts[result.state.profile.email]?.credential.mode === 'demo-unverified') {
-      showToast('Akun demo direset; kata sandi tidak diverifikasi pada koneksi ini.');
-    }
-  } catch (error) {
-    const message = errorMessage(error).includes('passwords do not match')
-      ? 'Kata sandi belum sama.'
-      : errorMessage(error).includes('8 characters')
-        ? 'Kata sandi minimal 8 karakter.'
-        : 'Akun demo tidak dapat direset. Periksa kembali data yang dimasukkan.';
-    showFormMessage('signup-message', message);
-  }
-}
-
-function submitProfile(form: HTMLFormElement) {
+async function submitProfile(form: HTMLFormElement) {
   if (!form.reportValidity()) return;
-  const data = new FormData(form);
-  try {
-    const updated = updateProfile(state, { name: data.get('name'), email: data.get('email'), phone: data.get('phone') });
-    const previousEmail = state.profile.email.toLowerCase();
-    const nextEmail = updated.profile.email;
-    if (accounts[previousEmail]) {
-      if (nextEmail !== previousEmail && accounts[nextEmail]) {
-        showFormMessage('profile-message', 'Email sudah digunakan akun lain.');
-        return;
-      }
-      const account = accounts[previousEmail];
-      if (nextEmail !== previousEmail) delete accounts[previousEmail];
-      accounts[nextEmail] = { ...account, profile: updated.profile };
-      saveBrowserAccounts();
-    }
-    state = updated;
+  await withBusyForm(form, 'profile-message', async () => {
+    const result = await api.updateMe({ name: field(form, 'name')!.value.trim(), phone: field(form, 'phone')!.value.trim() });
+    user = result.user;
     renderApp();
     showToast('Profil disimpan.');
-  } catch (error) {
-    showFormMessage('profile-message', errorMessage(error));
-  }
+  });
 }
 
 app.addEventListener('submit', async (event) => {
@@ -738,15 +682,15 @@ app.addEventListener('submit', async (event) => {
     await submitSignup(event.target as HTMLFormElement);
   } else if ((event.target as HTMLElement).id === 'profile-form') {
     event.preventDefault();
-    submitProfile(event.target as HTMLFormElement);
+    await submitProfile(event.target as HTMLFormElement);
   } else if ((event.target as HTMLElement).id === 'volume-form') {
     event.preventDefault();
     const input = field(event.target as HTMLFormElement, 'volume')!;
     if (!input.reportValidity()) return;
     try {
-      state = setMusicVolume(state, input.value);
-      renderApp();
-      showToast('Volume diperbarui.');
+      const volume = parseVolume(input.value);
+      input.blur();
+      await runCommand('music', { on: dashboard?.actuators.music.on ?? false, volume });
     } catch (error) {
       showToast(errorMessage(error));
     }
@@ -770,17 +714,6 @@ app.addEventListener('click', async (event) => {
     showToast(themePreference === 'dark' ? 'Mode gelap diaktifkan.' : 'Mode terang manual diaktifkan.');
     return;
   }
-  if ((event.target as HTMLElement).closest<HTMLElement>('[data-action="demo-preview"]')) {
-    const preview = startDemoPreview(state);
-    state = preview.state;
-    navigateToAppRoute(window.location, renderApp, preview.route);
-    showToast('Pratinjau pengguna demo dibuka.');
-    return;
-  }
-  if ((event.target as HTMLElement).closest<HTMLElement>('[data-action="reset-demo-account"]')) {
-    await resetDemoAccountFromSignup();
-    return;
-  }
   const revealBtn = (event.target as HTMLElement).closest<HTMLElement>('[data-action="toggle-password"]');
   if (revealBtn) {
     const input = document.querySelector<HTMLInputElement>(`#${revealBtn.dataset.target}`);
@@ -792,28 +725,20 @@ app.addEventListener('click', async (event) => {
     revealBtn.classList.toggle('is-on', show);
     return;
   }
-  const controlButton = (event.target as HTMLElement).closest<HTMLElement>('[data-action="toggle-control"]');
-  if (controlButton) {
-    state = toggleControl(state, controlButton.dataset.key ?? '');
-    renderApp();
-    showToast('Status perangkat diperbarui.');
-    return;
-  }
-  const readButton = (event.target as HTMLElement).closest<HTMLElement>('[data-action="mark-read"]');
-  if (readButton) {
-    state = markNotificationRead(state, readButton.dataset.notificationId ?? '');
-    renderApp();
-    showToast('Notifikasi ditandai dibaca.');
-    return;
-  }
-  if ((event.target as HTMLElement).closest<HTMLElement>('[data-action="mark-all-read"]')) {
-    state = markAllNotificationsRead(state);
-    renderApp();
-    showToast('Semua notifikasi ditandai dibaca.');
+  const toggle = (event.target as HTMLElement).closest<HTMLElement>('[data-action="toggle-control"]');
+  if (toggle && dashboard) {
+    const key = toggle.dataset.key as ControlKey;
+    await runCommand(key, { on: !dashboard.actuators[key].on });
     return;
   }
   if ((event.target as HTMLElement).closest<HTMLElement>('[data-action="logout"]')) {
-    state = logoutUser(state);
+    try {
+      await api.logout();
+    } catch (error) {
+      showToast(errorMessage(error)); // sesi server masih hidup: jangan pura-pura sudah keluar
+      return;
+    }
+    endSession();
     window.location.hash = '#/login';
   }
 });
@@ -824,8 +749,39 @@ window.addEventListener('hashchange', () => {
   app.querySelector<HTMLElement>('#page-title')?.focus({ preventScroll: true });
 });
 
+app.addEventListener('change', async (event) => {
+  const picker = event.target as HTMLSelectElement;
+  if (picker.id === 'music-track' && dashboard) {
+    picker.blur();
+    await runCommand('music', { on: dashboard.actuators.music.on, track: Number(picker.value) });
+    return;
+  }
+  if (picker.id !== 'coop-picker') return;
+  coopId = picker.value;
+  dashboard = null;
+  history = [];
+  try {
+    await loadCoop();
+  } catch (error) {
+    loadError = handleError(error);
+  }
+  picker.blur();
+  renderApp();
+});
+
 if (!window.location.hash) window.location.hash = '#/login';
+applyTimeTheme();
+// Pulihkan sesi dari cookie sebelum render pertama, agar halaman masuk tidak berkedip.
+let bootError = '';
+try {
+  await loadSession();
+  if (['login', 'signup'].includes(currentPage())) window.location.hash = '#/home';
+} catch (error) {
+  if (!(error instanceof ApiError && error.status === 401)) bootError = errorMessage(error);
+}
 renderApp();
+if (bootError) showToast(bootError);
+window.setInterval(() => void refresh(), 10_000);
 window.setInterval(() => applyTimeTheme(), 15_000);
 window.addEventListener('focus', () => applyTimeTheme());
 document.addEventListener('visibilitychange', () => {

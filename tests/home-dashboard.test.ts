@@ -6,20 +6,16 @@ import type { HomeDashboardModel, RenderHelpers } from '../src/ui-types.ts';
 
 const model: HomeDashboardModel = {
   displayName: '<script>bad()</script>',
-  connectionLabel: 'IoT belum terhubung',
-  flockCount: 12,
-  temperatureC: 28.4,
-  humidityPercent: 67,
-  feedLabel: 'Tersedia',
-  valveLabel: 'Tertutup',
-  lightingLabel: 'Mati',
+  coopName: 'Kandang A',
+  connectionLabel: 'Perangkat belum terhubung',
+  online: false,
+  flockCount: '12',
+  temperatureC: '28.4',
+  humidityPercent: '67.0',
+  pumpLabel: 'Mati',
+  lightingLabel: 'Menyala',
   musicLabel: 'Mati',
   musicVolume: 45,
-  unreadNotifications: 2,
-  notifications: [
-    { id: 'notice-1', title: 'Tempat pakan', message: 'Pakan tersedia.', time: '08:13', read: false, kind: 'feed' },
-    { id: 'notice-2', title: 'Kondisi kandang', message: 'Suhu normal.', time: '08:20', read: false, kind: 'sensor' },
-  ],
 };
 
 const helpers: Pick<RenderHelpers, 'icon' | 'sectionHeading' | 'statePill' | 'escapeHTML'> = {
@@ -41,10 +37,9 @@ test('home dashboard renders the coop scene and only existing monitoring data', 
   assert.match(html, /12/);
   assert.match(html, /28\.4/);
   assert.match(html, /67/);
-  assert.match(html, /Tersedia/);
-  assert.match(html, /Tertutup/);
-  assert.match(html, /Kamera belum terhubung/);
-  assert.match(html, /IoT belum terhubung/);
+  assert.match(html, /Pompa air/);
+  assert.match(html, /Perangkat belum terhubung/);
+  assert.doesNotMatch(html, /pakan|valve/i);
   assert.doesNotMatch(html, /home-device-card|notification-preview|Notifikasi terbaru|Status lampu dan musik/);
   assert.doesNotMatch(html, /class="home-metric-grid"/);
   assert.doesNotMatch(html, /<script>bad\(\)<\/script>/);
@@ -58,7 +53,7 @@ test('home dashboard keeps quick routes and a safe profile greeting', () => {
   assert.match(html, /class="quick-menu-tile(?: quick-menu-camera)?" href="#\/camera" data-page="camera"/);
   assert.match(html, /class="quick-menu-tile" href="#\/notifications" data-page="notifications"/);
   assert.match(html, /&lt;script&gt;bad\(\)&lt;\/script&gt;/);
-  assert.match(html, /2 belum dibaca/);
+  assert.match(html, /Belum tersedia/);
 });
 
 test('home hero photograph is bundled with a local usage credit', async () => {

@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { requireAdmin, createUser, getUser, publicUser, hashPassword, newToken, sha256 } from '../auth.mjs';
-import { audit, fail, iso, tx } from '../db.mjs';
+import { requireAdmin, createUser, getUser, publicUser, hashPassword, newToken, sha256 } from '../auth.js';
+import { audit, fail, iso, tx } from '../db.js';
+import type { FastifyInstance } from 'fastify';
+import type { NewUser } from '../auth.js';
+import type { AuditRow, CoopRow, DeviceRow, IdParams, Role, UserRow } from '../types.js';
+
+interface CoopBody { name?: string; location?: string; flockCount?: number; status?: string }
+interface UserPatch { name?: string; phone?: string; role?: Role; active?: boolean; password?: string }
 
 const name = { type: 'string', minLength: 1, maxLength: 80, pattern: '\\S' };
 const role = { type: 'string', enum: ['admin', 'pengguna'] };
@@ -14,14 +20,14 @@ const coopFields = {
 
 const ONLINE_WINDOW_MS = 60_000;
 
-function coopView(row) {
+function coopView(row: CoopRow) {
   return {
     id: row.id, name: row.name, location: row.location, flockCount: row.flock_count, status: row.status,
     createdAt: iso(row.created_at),
   };
 }
 
-function deviceView(row) {
+function deviceView(row: DeviceRow) {
   return {
     id: row.id, coopId: row.coop_id, name: row.name, type: row.type, firmware: row.firmware, rssi: row.rssi,
     hasApiKey: Boolean(row.api_key_hash),
@@ -30,17 +36,17 @@ function deviceView(row) {
   };
 }
 
-export default async function adminRoutes(app) {
+export default async function adminRoutes(app: FastifyInstance) {
   const { db } = app;
   app.addHook('preHandler', requireAdmin);
 
   /* ---------- pengguna ---------- */
 
   app.get('/admin/users', async () => ({
-    users: await Promise.all((await db.prepare('SELECT * FROM users ORDER BY created_at').all()).map((row) => publicUser(db, row))),
+    users: await Promise.all((await db.prepare('SELECT * FROM users ORDER BY created_at').all<UserRow>()).map((row) => publicUser(db, row))),
   }));
 
-  app.post('/admin/users', {
+  app.post<{ Body: NewUser }>('/admin/users', {
     schema: { body: { type: 'object', required: ['name', 'email', 'password', 'role'], additionalProperties: false, properties: {
       name, email: { type: 'string', format: 'email', maxLength: 254 }, phone: { type: 'string', maxLength: 30 },
       password: { type: 'string', minLength: 8, maxLength: 200 }, role,
@@ -51,7 +57,7 @@ export default async function adminRoutes(app) {
     return reply.code(201).send({ user });
   });
 
-  app.patch('/admin/users/:id', {
+  app.patch<{ Params: IdParams; Body: UserPatch }>('/admin/users/:id', {
     schema: { params: idParam, body: { type: 'object', additionalProperties: false, minProperties: 1, properties: {
       name, phone: { type: 'string', maxLength: 30 }, role, active: { type: 'boolean' },
       password: { type: 'string', minLength: 8, maxLength: 200 },
@@ -83,10 +89,10 @@ export default async function adminRoutes(app) {
   /* ---------- kandang ---------- */
 
   app.get('/admin/coops', async () => ({
-    coops: (await db.prepare('SELECT * FROM coops ORDER BY created_at').all()).map(coopView),
+    coops: (await db.prepare('SELECT * FROM coops ORDER BY created_at').all<CoopRow>()).map(coopView),
   }));
 
-  app.post('/admin/coops', {
+  app.post<{ Body: CoopBody & { name: string } }>('/admin/coops', {
     schema: { body: { type: 'object', required: ['name'], additionalProperties: false, properties: coopFields } },
   }, async (request, reply) => {
     const b = request.body;
@@ -94,13 +100,13 @@ export default async function adminRoutes(app) {
     await db.prepare(`INSERT INTO coops (id, name, location, flock_count, status, created_at)
       VALUES (?, ?, ?, ?, ?, ?)`).run(id, b.name.trim(), b.location ?? '', b.flockCount ?? 0, b.status ?? 'aktif', Date.now());
     await audit(db, request.user.id, 'create_coop', 'coop', id, { name: b.name });
-    return reply.code(201).send({ coop: coopView(await db.prepare('SELECT * FROM coops WHERE id = ?').get(id)) });
+    return reply.code(201).send({ coop: coopView((await db.prepare('SELECT * FROM coops WHERE id = ?').get<CoopRow>(id))!) });
   });
 
-  app.patch('/admin/coops/:id', {
+  app.patch<{ Params: IdParams; Body: CoopBody }>('/admin/coops/:id', {
     schema: { params: idParam, body: { type: 'object', additionalProperties: false, minProperties: 1, properties: coopFields } },
   }, async (request) => {
-    const row = await db.prepare('SELECT * FROM coops WHERE id = ?').get(request.params.id);
+    const row = await db.prepare('SELECT * FROM coops WHERE id = ?').get<CoopRow>(request.params.id);
     if (!row) throw fail(404, 'not_found', 'Kandang tidak ditemukan');
     const b = request.body;
     const next = {
@@ -110,10 +116,10 @@ export default async function adminRoutes(app) {
     await db.prepare('UPDATE coops SET name = ?, location = ?, flock_count = ?, status = ? WHERE id = ?')
       .run(next.name, next.location, next.flock, next.status, row.id);
     await audit(db, request.user.id, 'update_coop', 'coop', row.id, b);
-    return { coop: coopView(await db.prepare('SELECT * FROM coops WHERE id = ?').get(row.id)) };
+    return { coop: coopView((await db.prepare('SELECT * FROM coops WHERE id = ?').get<CoopRow>(row.id))!) };
   });
 
-  app.put('/admin/coops/:id/members', {
+  app.put<{ Params: IdParams; Body: { userIds: string[] } }>('/admin/coops/:id/members', {
     schema: { params: idParam, body: { type: 'object', required: ['userIds'], additionalProperties: false, properties: {
       userIds: { type: 'array', maxItems: 500, uniqueItems: true, items: { type: 'string', maxLength: 64 } },
     } } },
@@ -121,7 +127,7 @@ export default async function adminRoutes(app) {
     const coopId = request.params.id;
     if (!await db.prepare('SELECT 1 AS ok FROM coops WHERE id = ?').get(coopId)) throw fail(404, 'not_found', 'Kandang tidak ditemukan');
     const { userIds } = request.body;
-    const unknown = [];
+    const unknown: string[] = [];
     for (const id of userIds) {
       if (!await db.prepare('SELECT 1 AS ok FROM users WHERE id = ?').get(id)) unknown.push(id);
     }
@@ -137,10 +143,10 @@ export default async function adminRoutes(app) {
   /* ---------- perangkat ---------- */
 
   app.get('/admin/devices', async () => ({
-    devices: (await db.prepare('SELECT * FROM devices ORDER BY created_at').all()).map(deviceView),
+    devices: (await db.prepare('SELECT * FROM devices ORDER BY created_at').all<DeviceRow>()).map(deviceView),
   }));
 
-  app.post('/admin/devices', {
+  app.post<{ Body: { coopId: string; name: string; type?: string } }>('/admin/devices', {
     schema: { body: { type: 'object', required: ['coopId', 'name'], additionalProperties: false, properties: {
       coopId: { type: 'string', maxLength: 64 }, name, type: { type: 'string', enum: ['esp', 'sensor', 'actuator', 'camera'] },
     } } },
@@ -153,15 +159,15 @@ export default async function adminRoutes(app) {
       .run(id, coopId, deviceName.trim(), type, apiKey && sha256(apiKey), Date.now());
     await audit(db, request.user.id, 'create_device', 'device', id, { coopId, type });
     // apiKey hanya ditampilkan sekali; server hanya menyimpan hash-nya.
-    return reply.code(201).send({ device: deviceView(await db.prepare('SELECT * FROM devices WHERE id = ?').get(id)), apiKey });
+    return reply.code(201).send({ device: deviceView((await db.prepare('SELECT * FROM devices WHERE id = ?').get<DeviceRow>(id))!), apiKey });
   });
 
-  app.patch('/admin/devices/:id', {
+  app.patch<{ Params: IdParams; Body: { name?: string; coopId?: string; revokeKey?: boolean } }>('/admin/devices/:id', {
     schema: { params: idParam, body: { type: 'object', additionalProperties: false, minProperties: 1, properties: {
       name, coopId: { type: 'string', maxLength: 64 }, revokeKey: { type: 'boolean' },
     } } },
   }, async (request) => {
-    const row = await db.prepare('SELECT * FROM devices WHERE id = ?').get(request.params.id);
+    const row = await db.prepare('SELECT * FROM devices WHERE id = ?').get<DeviceRow>(request.params.id);
     if (!row) throw fail(404, 'not_found', 'Perangkat tidak ditemukan');
     const b = request.body;
     if (b.coopId && !await db.prepare('SELECT 1 AS ok FROM coops WHERE id = ?').get(b.coopId)) throw fail(400, 'unknown_coop', 'Kandang tidak ditemukan');
@@ -169,11 +175,11 @@ export default async function adminRoutes(app) {
       b.name?.trim() ?? row.name, b.coopId ?? row.coop_id, b.revokeKey ? null : row.api_key_hash, row.id,
     );
     await audit(db, request.user.id, 'update_device', 'device', row.id, b);
-    return { device: deviceView(await db.prepare('SELECT * FROM devices WHERE id = ?').get(row.id)) };
+    return { device: deviceView((await db.prepare('SELECT * FROM devices WHERE id = ?').get<DeviceRow>(row.id))!) };
   });
 
-  app.post('/admin/devices/:id/rotate-key', { schema: { params: idParam } }, async (request) => {
-    const row = await db.prepare('SELECT * FROM devices WHERE id = ?').get(request.params.id);
+  app.post<{ Params: IdParams }>('/admin/devices/:id/rotate-key', { schema: { params: idParam } }, async (request) => {
+    const row = await db.prepare('SELECT * FROM devices WHERE id = ?').get<DeviceRow>(request.params.id);
     if (!row) throw fail(404, 'not_found', 'Perangkat tidak ditemukan');
     const apiKey = newToken();
     await db.prepare('UPDATE devices SET api_key_hash = ? WHERE id = ?').run(sha256(apiKey), row.id);
@@ -183,12 +189,12 @@ export default async function adminRoutes(app) {
 
   /* ---------- audit ---------- */
 
-  app.get('/admin/audit-log', {
+  app.get<{ Querystring: { before?: number; limit?: number } }>('/admin/audit-log', {
     schema: { querystring: { type: 'object', properties: { before: { type: 'integer', minimum: 1 }, limit: { type: 'integer', minimum: 1, maximum: 200 } } } },
   }, async (request) => {
     const { before = Number.MAX_SAFE_INTEGER, limit = 50 } = request.query;
     const rows = await db.prepare(`SELECT a.*, u.name AS actor_name FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
-      WHERE a.id < ? ORDER BY a.id DESC LIMIT ?`).all(before, limit);
+      WHERE a.id < ? ORDER BY a.id DESC LIMIT ?`).all<AuditRow>(before, limit);
     return {
       entries: rows.map((r) => ({
         id: r.id, actorId: r.actor_id, actorName: r.actor_name ?? 'Sistem', action: r.action,

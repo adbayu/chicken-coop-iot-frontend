@@ -6,7 +6,7 @@
 
    Mode:
    - "state": berputar terus saat data-lottie-active="true", diam di frame 0 bila false
-              (mis. valve terbuka, lampu menyala). Ubah dengan setLottieActive().
+              (mis. pompa menyala, lampu menyala). Ubah dengan setLottieActive().
    - "hover": diputar sekali saat kartu induk ([data-lottie-host]) di-hover/fokus
               dan saat pertama terlihat di layar.
    prefers-reduced-motion: tidak diputar, hanya frame 0 (pose diam). */

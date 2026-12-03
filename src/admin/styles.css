@@ -2509,7 +2509,7 @@ a { color: inherit; text-decoration: none; }
   .env-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* topbar sempit: sembunyikan chip simulasi + jam, sisakan notifikasi & tema */
+/* topbar sempit: ringkas, sisakan notifikasi & tema */
 @media (max-width: 640px) {
   .pill-sim { display: none; }
 }
@@ -2952,3 +2952,7 @@ a { color: inherit; text-decoration: none; }
   .cal-picked { flex-wrap: wrap; }
   .cal-picked .btn { margin-left: 0; width: 100%; justify-content: center; }
 }
+
+/* ---------- masuk & status akses ---------- */
+.gate .card { width: min(100%, 420px); }
+.gate .form-grid { grid-template-columns: 1fr; }

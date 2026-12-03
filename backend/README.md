@@ -14,8 +14,9 @@ Butuh Node.js 24+ dan Docker (untuk MySQL lokal).
 npm install
 docker compose up -d                      # MySQL 8.4 di 127.0.0.1:3306, database smart_poultry + smart_poultry_test
 ADMIN_EMAIL=admin@kandang.test ADMIN_NAME="Admin" npm run seed:admin   # sandi acak -> data/admin-credentials.txt
+npm run build                             # tsc -> dist/ (wajib sebelum start/seed)
 npm start                                 # http://127.0.0.1:3000
-npm test                                  # 14 test; memakai smart_poultry_test (isinya dikosongkan)
+npm test                                  # 13 test; memakai smart_poultry_test (isinya dikosongkan)
 ```
 
 Salin `.env.example` ke `.env` dan isi sandi sebelum `docker compose up`. Tabel dibuat otomatis
@@ -33,6 +34,13 @@ Server juga menyajikan frontend hasil build dari `../dist` (jalankan `npm run bu
 | `FRONTEND_DIR` | `../dist` | hasil `npm run build` frontend |
 | `NODE_ENV` | — | `production` = cookie `Secure` (wajib HTTPS) |
 | `TRUST_PROXY` | `false` | `true` jika di belakang reverse proxy (IP untuk rate limit) |
+
+## Checklist produksi
+
+- `NODE_ENV=production` (cookie `Secure` + HSTS), wajib HTTPS.
+- `TRUST_PROXY=true` di belakang reverse proxy, agar rate limit memakai IP asli.
+- `DB_ALLOW_PUBLIC_KEY` jangan `true`; DB di host lain harus lewat TLS.
+- Build: `npm ci && npm run build` di folder induk dan di `backend/`; start: `npm start` dari `backend/`.
 
 ## API (prefix `/api/v1`)
 
@@ -75,4 +83,4 @@ dan CHECK `water_valve`; `CREATE TABLE IF NOT EXISTS` tidak mengubahnya).
 
 - Rate limit login di memori proses (reset saat restart, tidak dibagi antar instance).
 - Belum ada: notifikasi/alert, mesin aturan, SSE, lampu, kamera, catatan telur (P1/P2).
-- Frontend belum memanggil API ini (masih data demo).
+- Frontend memakai API ini (`src/api.ts`).

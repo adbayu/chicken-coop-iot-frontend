@@ -247,7 +247,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .page-context h1:focus { outline: none; }
 .page-context span { display: block; margin-top: 5px; color: var(--muted); font-size: 13px; }
 .topbar-meta { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
-.demo-badge { display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 8px; border: 2px solid var(--secondary-border); border-radius: 7px; color: var(--secondary-fg); background: var(--secondary-bg); font-size: 10px; font-weight: 750; letter-spacing: .06em; }
 .connection-state {
   display: inline-flex;
   align-items: center;
@@ -293,13 +292,6 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .simulation-notice { background: var(--water-soft); border-color: #cedfdd; color: #3d6265; }
 .simulation-notice > .icon { color: var(--water); margin-top: 1px; }
 .simulation-notice p { color: #3d6265; }
-.demo-label { display: inline-flex; align-items: center; width: fit-content; margin-left: 5px; padding: 2px 5px; border: 1px solid #e3d7c7; border-radius: 5px; color: #755a3b; background: #f5eee2; font-size: 10px; font-weight: 700; letter-spacing: .04em; vertical-align: 1px; }
-.demo-alert { display: flex; align-items: center; gap: 11px; padding: 13px 15px; border: 1px solid #e5ceb6; border-radius: 12px; color: #654c32; background: #f8f0e5; }
-.demo-alert-mark { width: 9px; height: 9px; flex: 0 0 auto; border-radius: 50%; background: var(--copper); }
-.demo-alert > div { flex: 1; min-width: 0; }
-.demo-alert strong { display: block; font-size: 12px; }
-.demo-alert p { margin: 3px 0 0; color: #665b4e; font-size: 11px; }
-.demo-alert a { color: #654c32; font-size: 11px; font-weight: 700; text-underline-offset: 3px; }
 
 .flock-panel {
   display: flex;

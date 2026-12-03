@@ -1,23 +1,31 @@
-import { requireDevice } from '../auth.mjs';
-import { fail, tx } from '../db.mjs';
+import { requireDevice } from '../auth.js';
+import { fail, tx, type Queryable } from '../db.js';
+import type { FastifyInstance } from 'fastify';
+import type { CommandRow } from '../types.js';
+
+type State = { on: boolean; volume?: number; track?: number };
+interface TelemetryBody {
+  temperature_c?: number | null; humidity_pct?: number | null; firmware?: string; rssi?: number;
+  actuators?: Record<string, State>;
+}
 
 // Perintah yang tidak diambil/di-ack dalam 60 detik dibatalkan, supaya pompa/lampu tidak menyala terlambat.
 export const COMMAND_TTL_MS = 60_000;
 
-export async function expireStaleCommands(db, coopId, now = Date.now()) {
+export async function expireStaleCommands(db: Queryable, coopId: string, now = Date.now()): Promise<void> {
   await db.prepare(`UPDATE commands SET status = 'expired', error = 'timeout'
     WHERE coop_id = ? AND status IN ('pending', 'sent') AND created_at < ?`).run(coopId, now - COMMAND_TTL_MS);
 }
 
-const onOff = (extra = {}) => ({
+const onOff = (extra: object = {}) => ({
   type: 'object', required: ['on'], additionalProperties: false, properties: { on: { type: 'boolean' }, ...extra },
 });
 
-export default async function deviceRoutes(app) {
+export default async function deviceRoutes(app: FastifyInstance) {
   const { db } = app;
   app.addHook('preHandler', requireDevice);
 
-  app.post('/device/telemetry', {
+  app.post<{ Body: TelemetryBody }>('/device/telemetry', {
     schema: { body: { type: 'object', additionalProperties: false, properties: {
       temperature_c: { type: ['number', 'null'], minimum: -40, maximum: 125 },
       humidity_pct: { type: ['number', 'null'], minimum: 0, maximum: 100 },
@@ -49,20 +57,23 @@ export default async function deviceRoutes(app) {
         .run(now, b.firmware ?? null, b.rssi ?? null, device.id);
 
       await expireStaleCommands(t, device.coop_id, now);
-      const pending = await t.prepare(`SELECT id, actuator, payload FROM commands WHERE coop_id = ? AND status = 'pending' ORDER BY id`).all(device.coop_id);
-      await t.prepare(`UPDATE commands SET status = 'sent', sent_at = ? WHERE coop_id = ? AND status = 'pending'`).run(now, device.coop_id);
+      const pending = await t.prepare(`SELECT id, actuator, payload FROM commands WHERE coop_id = ? AND status = 'pending' ORDER BY id FOR UPDATE`).all<CommandRow>(device.coop_id);
+      // hanya tandai yang benar-benar dikirim; perintah yang masuk sesudah SELECT tetap pending
+      if (pending.length) {
+        await t.prepare(`UPDATE commands SET status = 'sent', sent_at = ? WHERE id IN (?)`).run(now, pending.map((c) => c.id));
+      }
       return pending.map((c) => ({ id: c.id, actuator: c.actuator, ...JSON.parse(c.payload) }));
     });
     return { commands, serverTime: new Date(now).toISOString() };
   });
 
-  app.post('/device/commands/:id/ack', {
+  app.post<{ Params: { id: number }; Body: { ok: boolean; error?: string } }>('/device/commands/:id/ack', {
     schema: {
       params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } },
       body: { type: 'object', required: ['ok'], additionalProperties: false, properties: { ok: { type: 'boolean' }, error: { type: 'string', maxLength: 200 } } },
     },
   }, async (request) => {
-    const command = await db.prepare('SELECT * FROM commands WHERE id = ? AND coop_id = ?').get(request.params.id, request.device.coop_id);
+    const command = await db.prepare('SELECT * FROM commands WHERE id = ? AND coop_id = ?').get<CommandRow>(request.params.id, request.device.coop_id);
     if (!command) throw fail(404, 'not_found', 'Perintah tidak ditemukan');
     if (command.status !== 'sent') throw fail(409, 'invalid_state', `Perintah berstatus ${command.status}`);
     const { ok, error = null } = request.body;

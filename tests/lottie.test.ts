@@ -62,7 +62,7 @@ test('setiap bentuk berwarna memakai kelas lt-* yang dipetakan ke token di lotti
 test('semua nama animasi yang dipakai di kode ada berkasnya, dan pustaka dari npm', async () => {
   const sources = (await Promise.all(['src/main.ts', 'src/landing-markup.ts', 'src/landing.ts'].map(read))).join('\n');
   const used = new Set([...sources.matchAll(/data-lottie="(\w+)"|lottieSlot\('(\w+)'/g)].map((m) => m[1] ?? m[2]));
-  assert.ok(used.size >= 6, 'animasi tidak dipakai di mana pun');
+  assert.ok(used.size >= 5, 'animasi tidak dipakai di mana pun');
   for (const name of used) assert.ok(names.includes(name), `animasi "${name}" dipakai tapi tidak ada JSON-nya`);
 
   // pustaka berasal dari npm (versi dipin di package.json), dimuat malas sebagai chunk terpisah
