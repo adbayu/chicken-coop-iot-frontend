@@ -28,7 +28,7 @@
 #include <time.h>
 #include "secrets.h"
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.1.1"
 #define HOSTNAME   "smartpoultry"   // http://smartpoultry.local
 
 // ---------- pin ----------
@@ -402,18 +402,14 @@ void serverSync() {
   int pos = response.indexOf("\"commands\":[");
   if (pos < 0) return;
   int end = response.indexOf(']', pos);
-  bool ran = false;
   while (true) {
     int a = response.indexOf('{', pos);
     if (a < 0 || a > end) break;
     int b = response.indexOf('}', a);
     if (b < 0) break;
     runCommand(response.substring(a, b + 1));
-    ran = true;
     pos = b + 1;
   }
-  // laporkan status baru segera, agar dasbor tidak menunggu siklus berikutnya
-  if (ran) serverPost("/api/v1/device/telemetry", telemetryJson(), nullptr);
 }
 
 // =====================================================================

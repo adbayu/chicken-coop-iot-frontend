@@ -12,7 +12,8 @@ Browser  --HTTPS-->  Server (Fastify + MySQL)  <--HTTPS (tiap 10 dtk)--  ESP32-C
 ```
 
 ESP yang menghubungi server, jadi tidak perlu IP publik atau satu jaringan dengan browser.
-Kontrak `/api/v1/device/*` ada di `backend/README.md`. Perintah sampai paling lama sekitar 10 detik.
+Kontrak `/api/v1/device/*` ada di `backend/README.md`. ESP mengambil perintah saat mengirim telemetri sekitar tiap 10 detik.
+Setelah menjalankan perintah, ESP langsung mengirim konfirmasi. Status aktuator terbaru ikut pada telemetri berikutnya.
 
 ## Pin
 
@@ -100,4 +101,4 @@ curl -H "Authorization: Bearer $KEY" -d "on=1&seconds=30" http://smartpoultry.lo
 - Jadwal lampu/musik dan lama pompa (`pump.maxS`) hanya bisa diatur lewat API lokal; panel web belum punya halamannya.
 - Permintaan ke server bersifat blocking (batas 4 detik). Saat server tidak merespons, timer pompa bisa terlambat beberapa detik.
 - Pelampung toren mekanis tidak terbaca, jadi status air dan pakan tidak ada.
-- Firmware versi 1.1.0 sudah ter-compile, belum diuji di perangkat asli.
+- Firmware versi 1.1.1 sudah dikompilasi dan belum diuji di perangkat asli.
