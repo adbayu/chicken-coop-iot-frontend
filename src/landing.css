@@ -7,98 +7,51 @@
                 Orange #FF8A00 · Gold #FFB515 · Cream #FFF4D8 · White #FFFFFF
    ========================================================================== */
 
+/* Warna & tema datang dari tokens.css (siang / sore / malam). Di sini hanya
+   pemetaan nama lokal landing -> token. <html data-theme="malam"> = default. */
 :root {
-  color-scheme: dark;
+  --forest: var(--ds-forest);
+  --deep: var(--ds-deep);
+  --fresh: var(--ds-fresh);
+  --orange: var(--ds-orange);
+  --gold: var(--ds-gold);
+  --cream: var(--ds-cream);
+  --white: var(--ds-white);
 
-  --forest: #006B35;
-  --deep: #00843D;
-  --fresh: #55B82A;
-  --orange: #FF8A00;
-  --gold: #FFB515;
-  --cream: #FFF4D8;
-  --white: #FFFFFF;
+  --bg: var(--ds-canvas);
+  --bg-2: var(--ds-canvas-2);
+  --surface: var(--ds-surface);
+  --surface-2: var(--ds-surface-2);
+  --surface-3: var(--ds-surface-3);
 
-  /* kanvas gelap */
-  --bg: #071410;
-  --bg-2: #0B1D16;
-  --surface: #0F2419;
-  --surface-2: #142E20;
-  --surface-3: #1A3A28;
+  --text: var(--ds-ink);
+  --text-2: var(--ds-ink-2);
+  --text-3: var(--ds-ink-3);
+  --muted: var(--ds-muted);
 
-  --text: #F2FBF4;
-  --text-2: #C4DCCB;
-  --text-3: #9DBBA8;
-  --muted: #7E9C89;
+  --line: var(--ds-line);
+  --line-2: var(--ds-line-soft);
+  --line-strong: var(--ds-line-strong);
 
-  --line: #1E3A2A;
-  --line-2: #162B1F;
-  --line-strong: #2C5440;
+  --accent: var(--ds-primary);
+  --accent-soft: var(--ds-primary-text);
+  --on-accent: var(--ds-on-primary);
+  --on-gold: var(--ds-on-accent);
 
-  --accent: #55B82A;
-  --accent-soft: #A8E58C;
-  --on-accent: #041C0F;
-  --on-gold: #0F2A1B;
-
+  /* radius editorial landing lebih besar dari skala panel */
   --r-sm: 8px;
   --r: 13px;
   --r-lg: 18px;
   --r-xl: 24px;
 
-  --sh-1: 0 1px 2px rgba(0, 0, 0, .4);
-  --sh-2: 0 12px 32px rgba(0, 0, 0, .42);
-  --sh-3: 0 28px 70px rgba(0, 0, 0, .55);
-  --glow: 0 0 0 1px rgba(85, 184, 42, .22), 0 14px 44px rgba(85, 184, 42, .16);
+  --sh-1: var(--ds-sh-xs);
+  --sh-2: var(--ds-sh-md);
+  --sh-3: var(--ds-sh-lg);
+  --glow: var(--ds-glow);
 
-  --ease: cubic-bezier(.22, .61, .36, 1);
+  --ease: var(--ds-ease);
   --shell: 1180px;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", monospace;
-}
-
-/* pratinjau tema */
-html[data-theme="siang"] {
-  color-scheme: light;
-  --bg: #F8F9F6;
-  --bg-2: #EFF2EC;
-  --surface: #FFFFFF;
-  --surface-2: #F4F6F2;
-  --surface-3: #E9EDE6;
-  --text: #0B1F14;
-  --text-2: #2A4433;
-  --text-3: #445E4C;
-  --muted: #5A7361;
-  --line: #DFE5DC;
-  --line-2: #EBEFE8;
-  --line-strong: #C3CFC4;
-  --accent: #006B35;
-  --accent-soft: #00843D;
-  --on-accent: #FFFFFF;
-  --sh-1: 0 1px 2px rgba(11, 31, 20, .05);
-  --sh-2: 0 12px 32px rgba(11, 31, 20, .08);
-  --sh-3: 0 28px 70px rgba(11, 31, 20, .13);
-  --glow: 0 0 0 1px rgba(0, 107, 53, .14), 0 14px 44px rgba(0, 107, 53, .10);
-}
-
-html[data-theme="sore"] {
-  color-scheme: light;
-  --bg: #FBF3E2;
-  --bg-2: #F4E8D0;
-  --surface: #FFFDF7;
-  --surface-2: #F8F0DE;
-  --surface-3: #EFE4CB;
-  --text: #241A08;
-  --text-2: #463A20;
-  --text-3: #5E4A22;
-  --muted: #6E5930;
-  --line: #E6D5B0;
-  --line-2: #F0E5CB;
-  --line-strong: #D2BE91;
-  --accent: #006B35;
-  --accent-soft: #00843D;
-  --on-accent: #FFFFFF;
-  --sh-1: 0 1px 2px rgba(74, 62, 34, .07);
-  --sh-2: 0 12px 32px rgba(74, 62, 34, .10);
-  --sh-3: 0 28px 70px rgba(74, 62, 34, .16);
-  --glow: 0 0 0 1px rgba(0, 107, 53, .14), 0 14px 44px rgba(0, 107, 53, .10);
+  --mono: "JetBrains Mono", var(--ds-mono);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -416,8 +369,8 @@ button, summary { font: inherit; }
 }
 .pb-dots { display: inline-flex; gap: 5px; }
 .pb-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
-.pb-dots i:nth-child(1) { background: #E6A08A; }
-.pb-dots i:nth-child(2) { background: #E8CE9B; }
+.pb-dots i:nth-child(1) { background: var(--orange); }
+.pb-dots i:nth-child(2) { background: var(--gold); }
 .pb-dots i:nth-child(3) { background: var(--fresh); }
 
 .pb-title {
@@ -437,7 +390,7 @@ button, summary { font: inherit; }
   border-radius: 999px;
   color: var(--accent-soft);
   background: rgba(85, 184, 42, .16);
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .12em;
 }
@@ -462,7 +415,7 @@ button, summary { font: inherit; }
 }
 .mini-k {
   color: var(--muted);
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .1em;
   text-transform: uppercase;
@@ -556,7 +509,7 @@ button, summary { font: inherit; }
 }
 .pf-ico svg { width: 14px; height: 14px; }
 .panel-float b { display: block; color: var(--text); font-size: 11.5px; font-weight: 750; }
-.panel-float small { display: block; color: var(--muted); font-size: 9.5px; }
+.panel-float small { display: block; color: var(--muted); font-size: 10px; }
 
 /* ---------- hero 3 kolom ---------- */
 
@@ -864,7 +817,7 @@ button, summary { font: inherit; }
 }
 .sec-head--center p { margin-inline: auto; }
 
-/* ---------- konsol demo ---------- */
+/* ---------- konsol ---------- */
 
 .console {
   overflow: hidden;
@@ -904,7 +857,7 @@ button, summary { font: inherit; }
 .ro { display: grid; gap: 1px; min-width: 0; }
 .ro-k {
   color: var(--muted);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .1em;
   text-transform: uppercase;
@@ -975,7 +928,7 @@ button, summary { font: inherit; }
 .act[aria-pressed="true"] .act-sw i { transform: translateX(12px); }
 
 .act-n { color: var(--text); font-size: 11.5px; font-weight: 750; letter-spacing: -.15px; }
-.act-s { color: var(--muted); font-size: 9.5px; font-weight: 600; }
+.act-s { color: var(--muted); font-size: 10px; font-weight: 600; }
 .act[aria-pressed="true"] .act-s { color: var(--accent-soft); font-weight: 700; }
 
 .console-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
@@ -1002,14 +955,14 @@ button, summary { font: inherit; }
   font-weight: 650;
 }
 .lg { width: 12px; height: 3px; border-radius: 2px; flex: 0 0 auto; }
-.lg--t { background: var(--fresh); }
-.lg--h { background: var(--gold); }
+.lg--t { background: var(--ds-data-temp); }
+.lg--h { background: var(--ds-data-humidity); }
 
 .chart { width: 100%; height: clamp(160px, 19vw, 200px); display: block; overflow: visible; }
 .chart-grid line { stroke: var(--line); stroke-width: .8; stroke-dasharray: 2 6; opacity: .7; }
 #chart-temp-line, #chart-temp-area, #chart-hum-line { transition: d 300ms var(--ease); }
 #chart-dots circle { transition: cx 300ms var(--ease), cy 300ms var(--ease); }
-.ch-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 9px; font-weight: 600; }
+.ch-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; font-weight: 600; }
 
 /* ---------- bento fitur ---------- */
 
@@ -1060,7 +1013,7 @@ button, summary { font: inherit; }
   border-radius: 999px;
   color: var(--accent-soft);
   background: rgba(85, 184, 42, .14);
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .1em;
   text-transform: uppercase;
@@ -1255,7 +1208,7 @@ button, summary { font: inherit; }
   border-radius: 999px;
   color: var(--muted);
   background: rgba(255, 255, 255, .06);
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: .11em;
   text-transform: uppercase;
@@ -1462,7 +1415,7 @@ html[data-theme="sore"] .console { box-shadow: var(--sh-2); }
 html[data-theme="siang"] .mini-bar i,
 html[data-theme="sore"] .mini-bar i { background: linear-gradient(90deg, var(--deep), var(--forest)); }
 html[data-theme="siang"] .act-sw,
-html[data-theme="sore"] .act-sw { background: #CFC7B2; }
+html[data-theme="sore"] .act-sw { background: var(--line-strong); }
 html[data-theme="siang"] .q-ico,
 html[data-theme="sore"] .q-ico { background: rgba(15, 42, 27, .07); }
 html[data-theme="siang"] .vs-x,
@@ -1470,19 +1423,19 @@ html[data-theme="sore"] .vs-x { background: rgba(15, 42, 27, .07); }
 html[data-theme="siang"] .vs-x::before,
 html[data-theme="siang"] .vs-x::after,
 html[data-theme="sore"] .vs-x::before,
-html[data-theme="sore"] .vs-x::after { background: #9AA79B; }
+html[data-theme="sore"] .vs-x::after { background: var(--muted); }
 html[data-theme="siang"] .pill,
 html[data-theme="sore"] .pill { background: var(--surface-2); }
 html[data-theme="siang"] .cell-tag,
-html[data-theme="sore"] .cell-tag { color: #00552A; background: rgba(0, 107, 53, .12); }
+html[data-theme="sore"] .cell-tag { color: var(--ds-ok-fg); background: rgba(0, 107, 53, .12); }
 html[data-theme="siang"] .pill.is-on,
-html[data-theme="sore"] .pill.is-on { color: #00552A; }
+html[data-theme="sore"] .pill.is-on { color: var(--ds-ok-fg); }
 html[data-theme="siang"] .pb-live,
-html[data-theme="sore"] .pb-live { color: #00552A; background: rgba(0, 107, 53, .12); }
+html[data-theme="sore"] .pb-live { color: var(--ds-ok-fg); background: rgba(0, 107, 53, .12); }
 html[data-theme="siang"] .act-s,
 html[data-theme="sore"] .act-s { color: var(--muted); }
 html[data-theme="siang"] .act[aria-pressed="true"] .act-s,
-html[data-theme="sore"] .act[aria-pressed="true"] .act-s { color: #00552A; }
+html[data-theme="sore"] .act[aria-pressed="true"] .act-s { color: var(--ds-ok-fg); }
 html[data-theme="siang"] .step-n,
 html[data-theme="sore"] .step-n { color: #8A4A00; }
 html[data-theme="siang"] .cell--hero,

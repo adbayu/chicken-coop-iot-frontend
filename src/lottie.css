@@ -1,0 +1,23 @@
+/* Animasi Lottie. Warna bentuk mengikuti token tema lewat kelas (`cl`) yang diberikan
+   generator (scripts/build-lottie.ts); aturan CSS menimpa atribut fill/stroke di JSON. */
+.lottie { display: block; width: 100%; height: 100%; line-height: 0; }
+.lottie > svg { display: block; width: 100%; height: 100%; }
+.lottie-fallback { display: contents; } /* ikon SVG cadangan, dibuang saat animasi siap */
+
+/* ukuran slot per konteks (CSS ini dimuat setelah landing.css agar menang atas ".cell-ico svg") */
+.control-icon { width: 54px; height: 54px; }
+.control-icon .lottie { width: 40px; height: 40px; }
+.cell-ico { width: 46px; height: 46px; }
+.cell-ico .lottie { width: 36px; height: 36px; }
+.act-ico { width: 38px; height: 38px; }
+.act-ico .lottie { width: 34px; height: 34px; }
+
+.cta-hen { display: block; width: 200px; height: 200px; margin: -28px auto; pointer-events: none; }
+
+.lt-p  { stroke: var(--ds-primary-text); }  /* garis utama */
+.lt-pf { fill: var(--ds-primary-text); }
+.lt-w  { fill: var(--ds-data-temp); }       /* aksen hangat: merkuri, biji, indikator */
+.lt-ws { stroke: var(--ds-data-temp); }
+.lt-g  { fill: var(--ds-data-humidity); }   /* aksen hijau: pupil, batang audio */
+.lt-gs { stroke: var(--ds-data-humidity); }
+.lt-a  { fill: var(--ds-accent); }          /* cahaya lampu */

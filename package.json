@@ -1,0 +1,27 @@
+{
+  "name": "chicken-coop-iot-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Smart Poultry: landing, panel pengguna, dan panel admin (TypeScript + Vite, tanpa framework)",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"tests/*.test.ts\"",
+    "build:lottie": "node scripts/build-lottie.ts"
+  },
+  "dependencies": {
+    "@lottiefiles/dotlottie-web": "^0.83.2",
+    "lottie-web": "^5.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

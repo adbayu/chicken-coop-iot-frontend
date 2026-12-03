@@ -4,17 +4,17 @@
    ========================================================================== */
 
 :root {
-  --bg: #0E1A14;
-  --bg-2: #14261C;
-  --surface: #1A3024;
-  --text: #F2FBF4;
-  --text-2: #B9D8C3;
-  --muted: #7E9C89;
-  --line: #26402F;
-  --gold: #FFB515;
-  --fresh: #55B82A;
-  --on-gold: #0F2A1B;
-  --ease: cubic-bezier(.22, .61, .36, 1);
+  --bg: var(--ds-canvas);
+  --bg-2: var(--ds-surface-2);
+  --surface: var(--ds-surface-3);
+  --text: var(--ds-ink);
+  --text-2: var(--ds-ink-2);
+  --muted: var(--ds-muted);
+  --line: var(--ds-line);
+  --gold: var(--ds-gold);
+  --fresh: var(--ds-fresh);
+  --on-gold: var(--ds-on-accent);
+  --ease: var(--ds-ease);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -95,7 +95,7 @@ body {
   border-radius: 22px;
   background:
     radial-gradient(ellipse at 50% 120%, rgba(85, 184, 42, .10), transparent 62%),
-    linear-gradient(180deg, #16281E, #0C1710);
+    linear-gradient(180deg, var(--ds-surface-2), var(--ds-sidebar-bg-2));
   border: 1px solid var(--line);
   box-shadow: 0 30px 80px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .04);
   overflow: hidden;
