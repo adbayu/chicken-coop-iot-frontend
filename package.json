@@ -1,0 +1,24 @@
+{
+  "name": "chicken-coop-iot-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Backend Smart Poultry: auth, role, telemetri ESP32, kontrol aktuator",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build": "node -e 0",
+    "start": "node --env-file-if-exists=.env server/src/server.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/static": "^11.0.0",
+    "fastify": "^5.12.8",
+    "mysql2": "^3.26.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
