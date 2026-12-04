@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api.ts';
+import { APP_VERSION } from '../../version.ts';
 import { Icon, TimeThemeControls, type TimeTheme } from './ui.tsx';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -103,6 +104,7 @@ export function Login({ time, onSignedIn }: Props) {
     </form>
     <p className="auth-switch">Belum punya akun? <Link to="/signup">Buat akun</Link></p>
     <p className="auth-switch">Pengelola kandang? <a href="/admin">Masuk panel admin</a></p>
+    <p className="app-version">Smart Poultry {APP_VERSION}</p>
   </Stage>;
 }
 
