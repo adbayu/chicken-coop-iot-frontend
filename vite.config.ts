@@ -1,29 +1,24 @@
 import { cpSync, existsSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
+import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
-import { PAGES, renderPage } from './scripts/pages.ts';
+import { renderPage } from './scripts/pages.ts';
 
 const root = import.meta.dirname;
-const names = Object.keys(PAGES);
+const entry = resolve(root, 'index.html').replaceAll('\\', '/');
 
-/** Entry HTML tidak ada di disk: dibuat dari scripts/pages.ts, baik saat build maupun dev. */
-function virtualPages(): Plugin {
-  const ids = new Map(names.map((name) => [resolve(root, `${name}.html`).replaceAll('\\', '/'), name]));
-  const find = (id: string) => ids.get(id.replaceAll('\\', '/'));
+/** index.html tidak ada di disk: dibuat dari scripts/pages.ts, baik saat build maupun dev. */
+function virtualIndex(): Plugin {
+  const isEntry = (id: string) => id.replaceAll('\\', '/') === entry;
   return {
-    name: 'virtual-pages',
+    name: 'virtual-index',
     enforce: 'pre',
-    resolveId: (id) => (find(id) ? id : null),
-    load(id) {
-      const name = find(id);
-      return name ? renderPage(name) : null;
-    },
+    resolveId: (id) => (isEntry(id) ? id : null),
+    load: (id) => (isEntry(id) ? renderPage() : null),
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const path = (req.url ?? '/').split('?')[0];
-        const name = path === '/' ? 'index' : /^\/([a-z]+)\.html$/.exec(path)?.[1];
-        if (!name || !Object.hasOwn(PAGES, name)) return next();
-        server.transformIndexHtml(req.url ?? '/', renderPage(name)).then((html) => {
+        if (req.method !== 'GET' || !req.headers.accept?.includes('text/html')) return next();
+        server.transformIndexHtml(req.url ?? '/', renderPage()).then((html) => {
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           res.end(html);
         }, next);
@@ -35,10 +30,7 @@ function virtualPages(): Plugin {
 /** Sumber mentah yang tidak dirujuk kode: jangan ikut ter-hosting (musik saja ±233 MB). */
 const notShipped = new Set(['musik-kandang', 'kolab top.png', 'logo-smart-poultry.png', 'contoh di landing page.png', 'example.png', 'lottie']);
 
-/**
- * Gambar/foto dirujuk lewat string di dalam kode ("./src/assets/...") dan tidak ikut
- * diproses Vite. Salin ke dist agar jalur relatif yang sama tetap berlaku.
- */
+/** Gambar dirujuk lewat string ("/src/assets/..."); salin ke dist agar jalurnya tetap berlaku. */
 function copyAssets(): Plugin {
   return {
     name: 'copy-src-assets',
@@ -53,12 +45,9 @@ function copyAssets(): Plugin {
 }
 
 export default defineConfig({
-  base: './',
-  plugins: [virtualPages(), copyAssets()],
-  build: {
-    target: 'es2022', // landing memakai top-level await
-    rollupOptions: { input: Object.fromEntries(names.map((p) => [p, resolve(root, `${p}.html`)])) },
-  },
+  base: '/',
+  plugins: [virtualIndex(), react(), copyAssets()],
+  build: { target: 'es2022', rollupOptions: { input: entry } },
   server: {
     port: 5173,
     // API backend (Fastify :3000). Cookie sesi tetap satu origin saat pengembangan.

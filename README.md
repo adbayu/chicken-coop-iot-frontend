@@ -1,30 +1,30 @@
 # Smart Poultry
 
-Aplikasi monitoring dan kontrol kandang: frontend Vite + backend di `backend/`, tersambung ke ESP32-C3 (kontrak perangkat ada di `backend/README.md`).
+Aplikasi monitoring dan kontrol kandang dengan frontend Vite, backend Fastify dan MySQL, serta ESP32-C3. Lihat [panduan integrasi ESP32](docs/iot-backend.md) untuk pemasangan dan pengujian perangkat.
 
 Lokasi: `C:\Users\ega\chicken-coop-iot-frontend`
 
 ## Jalankan lokal
 
-Butuh Node.js 24+. TypeScript + Vite, tanpa framework.
+Butuh Node.js 24+. React 19 + React Router, TypeScript, dan Vite.
 
 ```text
 npm install
-npm run dev          # http://127.0.0.1:5173/landing.html (proxy /api -> backend :3000)
+npm run dev          # http://127.0.0.1:5173/ (proxy /api -> backend :3000)
 npm run build        # tsc strict + vite build -> dist/
 npm run preview      # sajikan dist/
 npm run typecheck    # tsc --noEmit
 ```
 
-Buka `http://127.0.0.1:5173/landing.html`. Backend Fastify (`chicken-coop-iot-backend`) menyajikan `dist/` bila sudah di-build.
+Buka `http://127.0.0.1:5173/`. Backend Fastify (`chicken-coop-iot-backend`) menyajikan `dist/` bila sudah di-build.
 
-Tidak ada berkas `.html` di sumber: kelima kerangka halaman dibuat dari `scripts/pages.ts` (dev dan build). Animasi ayam di landing memakai `@lottiefiles/dotlottie-web` (`src/hero-lottie.ts`); aset "Chicken pecking loop" oleh Potato, Lottie Simple License.
+Tidak ada berkas `.html` di sumber: satu kerangka `index.html` dibuat dari `scripts/pages.ts`, aplikasinya ada di `src/react/`. URL tanpa `.html`; alamat lama dialihkan otomatis. Animasi ayam di landing memakai `@lottiefiles/dotlottie-web` (`src/hero-lottie.ts`); aset "Chicken pecking loop" oleh Potato, Lottie Simple License.
 
 Halaman:
 
-- `landing.html` — landing page publik (titik masuk). Tombol mengarah ke login/pendaftaran.
-- `index.html` — panel pengguna (`#/login`, `#/home`, `#/monitor`, `#/controls`, `#/camera`, `#/notifications`, `#/profile`).
-- `admin.html` — panel admin (dashboard, pengguna, kandang, kontrol, notifikasi, aturan, kamera, log, pengaturan).
+- `/` — landing page publik. Tombol mengarah ke login/pendaftaran. Halaman interaktif: `/kandang`, `/telur`.
+- `/login`, `/signup`, `/app` — panel pengguna (`/app/monitor`, `/app/controls`, `/app/camera`, `/app/notifications`, `/app/profile`).
+- `/admin` — panel admin (`/admin/users`, `/admin/coops`, `/admin/control`, dan seterusnya).
 
 ## Palet
 

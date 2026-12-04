@@ -1,6 +1,6 @@
-# Perangkat IoT Smart Poultry (ESP32-C3)
+# Panduan integrasi IoT Smart Poultry
 
-Firmware: `firmware/smart_poultry/`. Berasal dari PR #3 (Hafizh Raharja), disesuaikan agar tersambung ke server.
+Panduan ini mengadaptasi [dokumen integrasi PR #3 karya Hafizh Raharja](https://github.com/egafiandra/chicken-coop-iot-frontend/blob/159d546d3cdd631ad21a07fbd3c1f6c3de5d3275/docs/iot-backend.md) untuk firmware ESP32-C3 SuperMini versi 1.1.1 di [`firmware/smart_poultry/`](../firmware/smart_poultry/).
 
 ## Arsitektur
 
@@ -11,9 +11,9 @@ Browser  --HTTPS-->  Server (Fastify + MySQL)  <--HTTPS (tiap 10 dtk)--  ESP32-C
                                                                           `- DFPlayer Mini
 ```
 
-ESP yang menghubungi server, jadi tidak perlu IP publik atau satu jaringan dengan browser.
-Kontrak `/api/v1/device/*` ada di `backend/README.md`. ESP mengambil perintah saat mengirim telemetri sekitar tiap 10 detik.
-Setelah menjalankan perintah, ESP langsung mengirim konfirmasi. Status aktuator terbaru ikut pada telemetri berikutnya.
+Panel web membaca data dan mengirim perintah melalui Fastify. ESP32 menghubungi alamat server yang sama melalui koneksi keluar. Firmware versi 1.0.0 di PR #3 melayani API lokal saja. Upload versi 1.1.1 agar perangkat tersinkronisasi dengan dashboard ini.
+
+ESP mengambil perintah saat mengirim telemetri sekitar tiap 10 detik. Setelah menjalankannya, ESP langsung mengirim konfirmasi. Status aktuator terbaru ikut pada telemetri berikutnya.
 
 ## Pin
 
@@ -27,12 +27,26 @@ Setelah menjalankan perintah, ESP langsung mengirim konfirmasi. Status aktuator 
 
 Relay aktif LOW. Saat boot, semua relay ditulis OFF sebelum pin dijadikan OUTPUT, jadi lampu dan pompa tidak menyala sendiri.
 
-## Menyiapkan firmware
+## Siapkan server dan daftarkan perangkat
 
-1. Salin `firmware/smart_poultry/secrets.example.h` menjadi `secrets.h` di folder yang sama, lalu isi SSID dan password WiFi kandang. File `secrets.h` ada di `.gitignore` dan tidak boleh di-commit.
-2. Di Arduino IDE, pilih board `ESP32C3 Dev Module` dan set `Tools > USB CDC On Boot: Enabled`.
-3. Upload `firmware/smart_poultry/smart_poultry.ino`. Tidak perlu library tambahan.
-4. Isi microSD (FAT32) dengan `/mp3/0001.mp3` sampai `/mp3/0004.mp3`, berupa MP3 asli (bukan M4A/AAC yang hanya diberi akhiran `.mp3`).
+1. Jalankan Fastify dan MySQL sesuai [panduan backend](../backend/README.md). Pastikan `GET /api/v1/health` pada alamat server mengembalikan `{"ok":true}`.
+2. Untuk uji firmware di LAN, jalankan backend dengan `HOST=0.0.0.0`. Sambungkan ESP32 dan laptop ke LAN yang sama. Gunakan alamat LAN laptop, misalnya `http://192.168.1.20:3000`. Alamat `127.0.0.1` pada ESP32 menunjuk ke ESP32 sendiri. Gunakan HTTP hanya di jaringan uji privat karena API key dikirim tanpa enkripsi.
+3. Untuk hosting, gunakan domain HTTPS aplikasi yang dapat dijangkau ESP32. Pastikan halaman panel dan `/api/v1` tersedia pada domain itu. ESP32 dan browser dapat memakai jaringan berbeda.
+4. Masuk ke `/admin` dengan akun admin. Buka **Kandang**, pilih **Tambah kandang**, lalu **Tambah perangkat** dan kaitkan perangkat ESP32 ke kandang tersebut. Salin API key saat ditampilkan. Pilih **Anggota** untuk memberi akun pengguna akses ke kandang.
+
+## Konfigurasi dan upload firmware
+
+1. Salin [`secrets.example.h`](../firmware/smart_poultry/secrets.example.h) menjadi `secrets.h` di folder sketch. Isi `WIFI_SSID`, `WIFI_PASS`, dan kata sandi hotspot `AP_PASS` yang unik dengan minimal 8 karakter.
+2. Atur `SERVER_URL` ke alamat server tanpa garis miring di akhir atau path `/api/v1`. Gunakan API key dari panel untuk `DEVICE_API_KEY`. Untuk HTTPS, isi `SERVER_CA` dengan sertifikat root CA dalam format PEM yang memvalidasi sertifikat domain. Simpan `secrets.h` di laptop. File ini dikecualikan dari Git.
+3. Buka `smart_poultry.ino` di Arduino IDE. Pilih **ESP32C3 Dev Module**, **USB CDC On Boot: Enabled**, dan **Partition Scheme: Huge APP**. Sketch memakai library bawaan core ESP32. Compile, lalu upload ke board.
+4. Untuk DFPlayer, format microSD sebagai FAT32. Simpan empat berkas MP3 di `/mp3/0001.mp3` sampai `/mp3/0004.mp3`.
+
+## Cek koneksi dan kontrol
+
+1. Buka Serial Monitor pada 115200 baud. Pastikan ESP32 terhubung ke Wi-Fi dan mendapat IP. Pesan `[server] sinkronisasi gagal (401)` menunjukkan API key salah atau sudah dicabut. Untuk kegagalan koneksi, cek `SERVER_URL`, firewall saat uji LAN, dan CA serta sinkronisasi waktu NTP saat memakai HTTPS.
+2. Buka **Kandang** di panel admin. Setelah ESP mengirim telemetri, perangkat tampil online dan waktu terakhir lapor terisi. Buka **Dashboard** atau **Riwayat** untuk melihat suhu dan kelembapan.
+3. Uji lampu, pompa, serta lagu dan volume DFPlayer dari **Kontrol** dengan rangkaian yang aman untuk pengujian. Cek konfirmasi perintah dan perubahan status pada telemetri berikutnya. Cocokkan juga angka sensor dan status di panel pengguna yang sudah menjadi anggota kandang.
+4. Jika key perlu diganti, pilih **Kunci baru** pada perangkat, lalu masukkan key itu ke `secrets.h` dan upload ulang. Key lama langsung tidak berlaku.
 
 ## WiFi dan hotspot setup
 
@@ -52,7 +66,7 @@ Setelah tersambung, ESP bisa diakses di `http://smartpoultry.local` (mDNS) atau 
 
 ### Sensor SHT30
 - Dibaca setiap 2 detik (single shot, high repeatability) dan dicek dengan CRC-8.
-- Jika gagal dibaca atau CRC salah, `sensor.ok` menjadi `false` dan nilai terakhir tetap dikirim.
+- Jika pembacaan gagal atau CRC salah, API lokal menampilkan `sensor.ok: false` dengan nilai terakhir yang tersedia. Telemetri server mengirim `null` untuk sensor tersebut.
 - SHT30 sudah dikalibrasi pabrik. Kalau dibandingkan dengan termometer lain selisihnya konsisten, tambahkan offset di `readSensor()`.
 
 ### Lampu (relay CH1)
@@ -80,25 +94,41 @@ Setelah tersambung, ESP bisa diakses di `http://smartpoultry.local` (mDNS) atau 
 ### Keamanan saat boot
 Semua relay mulai dalam keadaan OFF dan musik berhenti. Lagu, volume, `pump.maxS`, dan jadwal dibaca dari flash.
 
-## Server
+## API antara server dan ESP32
 
-1. Panel admin > Kandang: tambah kandang, lalu tambah perangkat. Salin API key (tampil sekali).
-2. Isi `SERVER_URL`, `DEVICE_API_KEY`, dan `SERVER_CA` di `secrets.h`. Di Arduino IDE pilih board `ESP32C3 Dev Module`, `USB CDC On Boot: Enabled`, dan `Partition Scheme: Huge APP` (wajib, ukuran sketch melebihi skema default), lalu upload.
-3. Serial Monitor menampilkan `[server] ...` bila sinkronisasi gagal (401 = API key salah, angka negatif = tidak tersambung atau sertifikat ditolak).
+Kedua endpoint ESP32 menerima JSON dan memakai header `Authorization: Bearer <DEVICE_API_KEY>`. Lihat [kontrak API backend](../backend/README.md#api-prefix-apiv1) untuk contoh lengkap body telemetri dan endpoint panel.
+
+| Endpoint | Isi permintaan | Respons |
+| --- | --- | --- |
+| `POST /api/v1/device/telemetry` | `temperature_c`, `humidity_pct`, `firmware`, `rssi`, dan `actuators` berisi status `water_pump`, `lighting`, dan `music` | `commands` berisi perintah yang menunggu dan `serverTime` |
+| `POST /api/v1/device/commands/:id/ack` | `{"ok":true}` atau `{"ok":false,"error":"pesan"}` setelah perintah dijalankan | ID dan status `done` atau `failed` |
+
+Perintah yang belum diambil atau belum dikonfirmasi kedaluwarsa 60 detik setelah dibuat. Panel menampilkan status aktuator dari laporan terakhir ESP32.
 
 ## API lokal (perawatan)
 
-`http://smartpoultry.local/api/status|lamp|pump|pump/config|music|schedule|all-off|wifi/reset`.
-Semua wajib header `Authorization: Bearer <DEVICE_API_KEY>` dan tanpa CORS, sehingga halaman web lain di jaringan yang sama tidak bisa menggerakkan relay.
+Gunakan `http://smartpoultry.local` atau IP LAN ESP32 untuk perawatan dari jaringan privat. Endpoint ini memakai HTTP dan header `Authorization: Bearer <DEVICE_API_KEY>`. Firmware tidak mengaktifkan CORS. Panel hosting tetap memakai API Fastify.
+
+Kirim parameter POST dengan `application/x-www-form-urlencoded`. Endpoint status mengembalikan versi firmware, waktu dan uptime, sensor, kondisi aktuator, pengaturan jadwal, serta info Wi-Fi. Nilai boolean menerima `1/0`, `true/false`, atau `on/off`.
+
+| Metode dan path | Parameter | Fungsi |
+| --- | --- | --- |
+| `GET /api/status` | — | Baca status perangkat |
+| `POST /api/lamp` | `on` | Kendalikan lampu |
+| `POST /api/pump` | `on`, `seconds` opsional (1–600) | Kendalikan pompa dengan timer |
+| `POST /api/pump/config` | `maxS` (1–600) | Atur durasi bawaan pompa |
+| `POST /api/music` | `on`, `track` (1–4), `volume` (0–100), semua opsional | Kendalikan DFPlayer |
+| `POST /api/schedule` | `target` (`lamp` atau `music`), pengaturan opsional `enabled`, `on` dan `off` (HH:MM) | Atur jadwal perangkat |
+| `POST /api/all-off` | — | Matikan semua aktuator |
+| `POST /api/wifi/reset` | — | Hapus Wi-Fi tersimpan dan restart ESP32 |
 
 ```bash
-curl -H "Authorization: Bearer $KEY" http://smartpoultry.local/api/status
-curl -H "Authorization: Bearer $KEY" -d "on=1&seconds=30" http://smartpoultry.local/api/pump
+curl --fail-with-body -H "Authorization: Bearer $DEVICE_API_KEY" http://smartpoultry.local/api/status
 ```
 
 ## Batasan
 
 - Jadwal lampu/musik dan lama pompa (`pump.maxS`) hanya bisa diatur lewat API lokal; panel web belum punya halamannya.
-- Permintaan ke server bersifat blocking (batas 4 detik). Saat server tidak merespons, timer pompa bisa terlambat beberapa detik.
+- Permintaan ke server menunggu koneksi dan hasil HTTP. Keduanya punya timeout 4 detik. Timer pompa bisa terlambat saat server tidak merespons.
 - Pelampung toren mekanis tidak terbaca, jadi status air dan pakan tidak ada.
 - Firmware versi 1.1.1 sudah dikompilasi dan belum diuji di perangkat asli.

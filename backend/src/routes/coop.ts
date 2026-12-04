@@ -51,7 +51,7 @@ export default async function coopRoutes(app: FastifyInstance) {
   app.get<{ Params: IdParams; Querystring: { from?: string; to?: string; limit?: number } }>('/coops/:id/telemetry', {
     schema: { params: coopParam, querystring: { type: 'object', properties: {
       from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' },
-      limit: { type: 'integer', minimum: 1, maximum: 5000 },
+      limit: { type: 'integer', minimum: 1, maximum: 10_000 },
     } } },
   }, async (request) => {
     await assertCoopAccess(request, request.params.id);
@@ -59,8 +59,8 @@ export default async function coopRoutes(app: FastifyInstance) {
     const from = request.query.from ? Date.parse(request.query.from) : to - DAY_MS;
     if (from > to) throw fail(400, 'validation', '"from" harus sebelum "to"');
     const rows = await db.prepare(`SELECT * FROM telemetry WHERE coop_id = ? AND recorded_at BETWEEN ? AND ?
-      ORDER BY recorded_at LIMIT ?`).all<TelemetryRow>(request.params.id, from, to, request.query.limit ?? 2000);
-    return { from: iso(from), to: iso(to), points: rows.map(telemetryView) };
+      ORDER BY recorded_at DESC, id DESC LIMIT ?`).all<TelemetryRow>(request.params.id, from, to, request.query.limit ?? 2000);
+    return { from: iso(from), to: iso(to), points: rows.reverse().map(telemetryView) };
   });
 
   app.post<{ Params: IdParams & { actuator: string }; Body: { on: boolean; volume?: number; track?: number } }>('/coops/:id/actuators/:actuator', {

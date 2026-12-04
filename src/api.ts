@@ -81,7 +81,7 @@ export const api = {
   changePassword: (currentPassword: string, newPassword: string) => call<{ ok: true }>('POST', '/auth/me/password', { currentPassword, newPassword }),
 
   dashboard: (coopId: string) => call<Dashboard>('GET', `/coops/${id(coopId)}/dashboard`),
-  telemetry: (coopId: string, from: Date) => call<{ points: TelemetryPoint[] }>('GET', `/coops/${id(coopId)}/telemetry?from=${id(from.toISOString())}&limit=5000`),
+  telemetry: (coopId: string, from: Date, limit = 5000) => call<{ points: TelemetryPoint[] }>('GET', `/coops/${id(coopId)}/telemetry?from=${id(from.toISOString())}&limit=${limit}`),
   sendCommand: (coopId: string, actuator: Actuator, body: { on: boolean; volume?: number; track?: number }) =>
     call<{ command: Command }>('POST', `/coops/${id(coopId)}/actuators/${actuator}`, body),
   command: (commandId: number) => call<{ command: Command }>('GET', `/commands/${commandId}`),

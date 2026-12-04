@@ -110,6 +110,23 @@ test('ESP: key salah 401; telemetri masuk ke dashboard', async () => {
   assert.equal(series.points.length, 1);
 });
 
+test('riwayat telemetri menyimpan data terbaru saat dibatasi dan mengembalikan urutan waktu', async () => {
+  const t = await setup();
+  const { coop, deviceId } = await coopWithDevice(t);
+  const now = Date.now();
+  const insert = t.db.prepare('INSERT INTO telemetry (device_id, coop_id, recorded_at, temperature_c) VALUES (?, ?, ?, ?)');
+  await insert.run(deviceId, coop.id, now - 30_000, 26);
+  await insert.run(deviceId, coop.id, now - 20_000, 27);
+  await insert.run(deviceId, coop.id, now - 10_000, 28);
+
+  const path = `/api/v1/coops/${coop.id}/telemetry`;
+  const latest = await t.admin('GET', `${path}?limit=2`);
+  assert.equal(latest.statusCode, 200);
+  assert.deepEqual(latest.json().points.map((point: { temperatureC: number }) => point.temperatureC), [27, 28]);
+  assert.equal((await t.admin('GET', `${path}?limit=10000`)).statusCode, 200);
+  assert.equal((await t.admin('GET', `${path}?limit=10001`)).statusCode, 400);
+});
+
 test('alur perintah: pengguna -> pending -> sent -> done', async () => {
   const t = await setup();
   const { coop, esp } = await coopWithDevice(t);
