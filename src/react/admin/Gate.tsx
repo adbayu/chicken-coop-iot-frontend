@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, type User } from '../../api.ts';
 import { Icon } from './ui.tsx';
+import { APP_VERSION } from '../../version.ts';
 
 interface Props { booting: boolean; me: User | null; bootError: string; onSignedIn: (user: User) => void; onExit: () => void }
 
@@ -78,6 +79,7 @@ export function Gate({ booting, me, bootError, onSignedIn, onExit }: Props) {
             <button className="auth-submit" type="submit" disabled={busy}>Masuk ke panel admin <Icon name="arrow" /></button>
           </form>
           <p className="auth-switch">Memakai akun pengguna? <a href="/login">Masuk sebagai pengguna</a></p>
+          <p className="app-version">Smart Poultry {APP_VERSION}</p>
         </>}
       </div>
     </section>

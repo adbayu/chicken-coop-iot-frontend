@@ -446,6 +446,17 @@
 .auth-switch a:hover { color: var(--user-surface); background: var(--pine, #006B35); }
 .auth-switch a:hover::after { transform: translateX(2px); }
 
+/* Versi aplikasi: kecil dan samar di bawah kartu login */
+.app-version {
+  margin: 14px 0 0;
+  color: var(--user-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  text-align: center;
+  opacity: .7;
+}
+
 /* Tombol kembali: pil outline di atas kartu, dengan ikon panah berlingkar */
 .auth-back {
   margin: 0 0 18px;
