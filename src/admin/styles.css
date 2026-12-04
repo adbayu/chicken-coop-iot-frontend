@@ -1577,6 +1577,49 @@ a { color: inherit; text-decoration: none; }
   box-shadow: 0 0 0 3px var(--violet-tint);
 }
 
+.vol-slider { align-items: center; }
+.vol-slider input[type="range"] { height: 29px; padding: 0; border: 0; background: transparent; box-shadow: none; accent-color: var(--violet); cursor: pointer; }
+.vol-slider output { min-width: 3.5ch; color: var(--ink); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; }
+
+/* ---------- kontrol: koneksi, status nyala/mati, loading ---------- */
+.act-card {
+  --tone: var(--ok-dot);
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 12px);
+  background: var(--surface-solid);
+}
+.act-card.is-on { border-color: color-mix(in srgb, var(--ok-dot) 60%, var(--line)); box-shadow: var(--sh-sm), 0 0 0 3px color-mix(in srgb, var(--ok-dot) 16%, transparent); }
+.act-card:not(.is-on) .act-icon { color: var(--ink-3); background: var(--surface-3); filter: grayscale(1); }
+
+.act-row b.act-state { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font-family: inherit; font-size: 11px; font-weight: 760; letter-spacing: .04em; text-transform: uppercase; }
+.act-state i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.act-state.is-on { color: var(--ok-fg); background: var(--ok-bg); }
+.act-state.is-on i { background: var(--ok-dot); animation: conn-pulse 1.8s ease-out infinite; }
+.act-state.is-off { color: var(--ink-3); background: var(--surface-solid); box-shadow: inset 0 0 0 1px var(--line); }
+
+.conn-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 11px 14px; border: 1px solid; border-left-width: 4px; border-radius: var(--r-sm); font-size: 11px; line-height: 1.5; }
+.conn-banner b { font-size: 12px; font-weight: 760; }
+.conn-banner span:last-child { color: var(--ink-3); }
+.conn-banner.is-online { color: var(--ok-fg); border-color: color-mix(in srgb, var(--ok-dot) 45%, transparent); background: var(--ok-bg); }
+.conn-banner.is-offline { color: var(--bad-fg); border-color: color-mix(in srgb, var(--bad-dot) 55%, transparent); background: var(--bad-bg); }
+.conn-dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.conn-banner.is-online .conn-dot { background: var(--ok-dot); animation: conn-pulse 1.8s ease-out infinite; }
+.conn-banner.is-offline .conn-dot { background: var(--bad-dot); }
+
+.btn.is-loading:disabled { opacity: .85; cursor: progress; }
+.spinner { display: inline-block; flex: 0 0 auto; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 700ms linear infinite; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes conn-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok-dot) 55%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 7px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 1.6s; }
+  .act-state.is-on i, .conn-banner.is-online .conn-dot { animation: none; }
+}
+
 /* ---------- notifikasi ---------- */
 
 .notif-list { display: grid; gap: 7px; }

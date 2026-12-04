@@ -13,7 +13,7 @@ Browser  --HTTPS-->  Server (Fastify + MySQL)  <--HTTPS (tiap 10 dtk)--  ESP32-C
 
 Panel web membaca data dan mengirim perintah melalui Fastify. ESP32 menghubungi alamat server yang sama melalui koneksi keluar. Firmware versi 1.0.0 di PR #3 melayani API lokal saja. Upload versi 1.1.1 agar perangkat tersinkronisasi dengan dashboard ini.
 
-ESP mengambil perintah saat mengirim telemetri sekitar tiap 10 detik. Setelah menjalankannya, ESP langsung mengirim konfirmasi. Status aktuator terbaru ikut pada telemetri berikutnya.
+ESP mengambil perintah saat mengirim telemetri sekitar tiap 10 detik. Setelah menjalankannya, ESP langsung mengirim konfirmasi. Konfirmasi sukses langsung memperbarui status aktuator di panel. Telemetri berikutnya tetap menjadi acuan, misalnya saat pompa mati otomatis.
 
 ## Pin
 
@@ -103,7 +103,7 @@ Kedua endpoint ESP32 menerima JSON dan memakai header `Authorization: Bearer <DE
 | `POST /api/v1/device/telemetry` | `temperature_c`, `humidity_pct`, `firmware`, `rssi`, dan `actuators` berisi status `water_pump`, `lighting`, dan `music` | `commands` berisi perintah yang menunggu dan `serverTime` |
 | `POST /api/v1/device/commands/:id/ack` | `{"ok":true}` atau `{"ok":false,"error":"pesan"}` setelah perintah dijalankan | ID dan status `done` atau `failed` |
 
-Perintah yang belum diambil atau belum dikonfirmasi kedaluwarsa 60 detik setelah dibuat. Panel menampilkan status aktuator dari laporan terakhir ESP32.
+Perintah yang belum diambil atau belum dikonfirmasi kedaluwarsa 60 detik setelah dibuat. Panel menampilkan status aktuator dari laporan terakhir ESP32, yaitu konfirmasi perintah atau telemetri, mana yang lebih baru. Panel mengecek status perintah tiap 1 detik. Slider volume mengirim nilai otomatis 0,4 detik setelah berhenti digeser.
 
 ## API lokal (perawatan)
 

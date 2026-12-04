@@ -4,6 +4,7 @@ import { chartPoints, filterUsers, summarize, type ThemeChoice } from '../../adm
 import type { AdminData } from './AdminApp.tsx';
 import type { Modal } from './Modal.tsx';
 import { Card, CardHead, Empty, ErrorBox, Field, Icon } from './ui.tsx';
+import { useAutoVolume } from '../useAutoVolume.ts';
 
 export const THEMES: [ThemeChoice, string][] = [['auto', 'Otomatis'], ['aurora', 'Terang'], ['sore', 'Sore'], ['night', 'Gelap']];
 
@@ -118,28 +119,35 @@ const ACTUATORS: { id: Actuator; key: 'waterPump' | 'lighting' | 'music'; title:
   { id: 'music', key: 'music', title: 'Musik kandang', icon: 'music' },
 ];
 
+/** Slider volume: nilai dikirim otomatis setelah berhenti digeser. */
+function VolumeSlider({ reported, busy, send }: { reported: number | null; busy: boolean; send: (volume: number) => void }) {
+  const volume = useAutoVolume(reported, busy, send);
+  return <div className="vol-form"><label className="vol-label" htmlFor="volume">Volume</label>
+    <div className="vol-row vol-slider"><input id="volume" type="range" min={0} max={100} step={1} value={volume.value} onChange={(e) => volume.change(Number(e.target.value))} aria-valuetext={`${volume.value}%`} /><output htmlFor="volume">{volume.value}%</output></div>
+  </div>;
+}
+
 export function Control({ data, coopId, pickCoop, pending, run }: CoopProps & { run: (actuator: Actuator, body: { on: boolean; volume?: number; track?: number }) => void }) {
+  // arah tombol yang terakhir ditekan per aktuator, untuk label loading
+  const [intent, setIntent] = useState<Partial<Record<Actuator, boolean>>>({});
   const d = data.dashboards.get(coopId);
   if (!d) return <Card><Empty title="Belum ada data kandang" detail="Tambahkan kandang dan perangkat terlebih dahulu." icon="coop" /></Card>;
   const { music } = d.actuators;
-  const sendVolume = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const volume = Number(new FormData(event.currentTarget).get('volume'));
-    (document.activeElement as HTMLElement | null)?.blur();
-    run('music', { on: music.on, volume });
-  };
+  const online = d.connection.online;
   return <div className="stack">
     <CoopPicker data={data} coopId={coopId} pickCoop={pickCoop} />
-    <div className="note"><Icon name="info" /><span>{d.connection.online ? 'Perangkat online.' : 'Perangkat offline. Perintah yang tidak diambil dalam 60 detik dibatalkan.'}</span></div>
+    <div className={`conn-banner ${online ? 'is-online' : 'is-offline'}`} role="status"><span className="conn-dot" aria-hidden="true" /><b>{online ? 'Perangkat online' : 'Perangkat offline'}</b><span>{online ? `Terakhir lapor ${when(d.connection.lastSeenAt)}.` : `Terakhir lapor ${when(d.connection.lastSeenAt)}. Perintah yang tidak diambil dalam 60 detik dibatalkan.`}</span></div>
     <div className="act-grid">{ACTUATORS.map((a) => {
       const report = d.actuators[a.key];
       const busy = pending.has(`cmd:${coopId}:${a.id}`);
+      const target = busy ? intent[a.id] : undefined;
+      const busyText = target === undefined ? 'Mengirim…' : target ? 'Menyalakan…' : 'Mematikan…';
       return <article className={`act-card${report.on ? ' is-on' : ''}`} key={a.id}><div className="act-head"><span className="act-icon"><Icon name={a.icon} /></span></div><h3 className="act-title">{a.title}</h3>
-        <div className="act-meta"><div className="act-row"><span>Status</span><b>{report.reportedAt ? (report.on ? 'Menyala' : 'Mati') : 'Belum ada data'}</b></div><div className="act-row"><span>Dilaporkan</span><b>{when(report.reportedAt)}</b></div></div>
-        <button className={`btn${report.on ? ' btn--danger' : ' btn--primary'}`} type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => run(a.id, { on: !report.on })}>{busy ? 'Menunggu perangkat…' : report.on ? 'Matikan' : 'Nyalakan'}</button>
+        <div className="act-meta"><div className="act-row"><span>Status</span><b className={`act-state${report.reportedAt ? (report.on ? ' is-on' : ' is-off') : ''}`}><i aria-hidden="true" />{report.reportedAt ? (report.on ? 'Menyala' : 'Mati') : 'Belum ada data'}</b></div><div className="act-row"><span>Dilaporkan</span><b>{when(report.reportedAt)}</b></div></div>
+        <button className={`btn${report.on ? ' btn--danger' : ' btn--primary'}${busy ? ' is-loading' : ''}`} type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => { setIntent((current) => ({ ...current, [a.id]: !report.on })); run(a.id, { on: !report.on }); }}>{busy ? <><span className="spinner" aria-hidden="true" />{busyText}</> : report.on ? 'Matikan' : 'Nyalakan'}</button>
         {a.id === 'music' && <>
           <label className="field field-full"><span className="label">Lagu</span><select id="music-track" disabled={busy} value={music.track ?? 1} onChange={(e) => { e.target.blur(); run('music', { on: music.on, track: Number(e.target.value) }); }}>{MUSIC_TRACKS.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}</select></label>
-          <form className="vol-form" onSubmit={sendVolume}><label className="vol-label" htmlFor="volume">Volume (%)</label><div className="vol-row"><input key={music.volume ?? 50} id="volume" name="volume" type="number" min={0} max={100} step={1} required defaultValue={music.volume ?? 50} /><button className="btn btn--sm" type="submit" disabled={busy}>Kirim</button></div></form>
+          <VolumeSlider reported={music.volume} busy={busy} send={(volume) => run('music', { on: music.on, volume })} />
         </>}
       </article>;
     })}</div>

@@ -175,8 +175,8 @@ function App() {
     const target = coopId;
     void act(`cmd:${target}:${actuator}`, async () => {
       let command: Command = (await api.sendCommand(target, actuator, body)).command;
-      for (let i = 0; i < 35 && session.current && (command.status === 'pending' || command.status === 'sent'); i += 1) {
-        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      for (let i = 0; i < 70 && session.current && (command.status === 'pending' || command.status === 'sent'); i += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
         command = (await api.command(command.id)).command;
       }
       if (command.status === 'done') return 'Perangkat menjalankan perintah.';
