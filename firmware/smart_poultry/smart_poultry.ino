@@ -52,6 +52,8 @@ const uint16_t HTTP_TIMEOUT_MS         = 4000;
 const uint16_t PUMP_DEFAULT_S          = 60;
 const uint16_t PUMP_MAX_S              = 600;     // pompa tidak boleh lebih dari 10 menit sekali jalan
 const uint8_t  TRACK_COUNT             = 4;       // /mp3/0001.mp3 .. 0004.mp3
+// ESP32-C3 SuperMini: antena kecil, daya TX penuh membuat auth WiFi gagal (AUTH_EXPIRE)
+const wifi_power_t WIFI_TX_POWER       = WIFI_POWER_8_5dBm;
 const long     TZ_OFFSET_S             = 7 * 3600; // WIB
 
 WebServer server(80);
@@ -263,6 +265,7 @@ void startPortal() {
   st.portal = true;
   WiFi.mode(WIFI_AP_STA);  // STA tetap mencoba sambung ulang
   WiFi.softAP(AP_SSID, AP_PASS);
+  WiFi.setTxPower(WIFI_TX_POWER);
   dns.start(53, "*", WiFi.softAPIP());
   Serial.printf("[wifi] hotspot %s aktif, buka http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 }
@@ -289,6 +292,7 @@ void wifiBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(HOSTNAME);
   WiFi.begin(savedSsid().c_str(), savedPass().c_str());
+  WiFi.setTxPower(WIFI_TX_POWER);
   Serial.printf("[wifi] menyambung ke %s ...\n", savedSsid().c_str());
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < WIFI_CONNECT_TIMEOUT_MS) delay(250);
@@ -308,6 +312,7 @@ void wifiLoop() {
   if (st.portal && millis() - st.lastWifiRetry > WIFI_RETRY_MS) {
     st.lastWifiRetry = millis();
     WiFi.begin(savedSsid().c_str(), savedPass().c_str());
+    WiFi.setTxPower(WIFI_TX_POWER);
   }
 }
 
