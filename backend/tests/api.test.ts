@@ -152,6 +152,30 @@ test('alur perintah: pengguna -> pending -> sent -> done', async () => {
   assert.ok(log.some((e: { action: string; detail: { commandId?: number } }) => e.action === 'actuator_command' && e.detail.commandId === id));
 });
 
+test('ack sukses langsung memperbarui status aktuator; ack gagal tidak', async () => {
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  const dash = async () => (await t.admin('GET', `/api/v1/coops/${coop.id}/dashboard`)).json().actuators;
+  await esp('POST', '/api/v1/device/telemetry', { actuators: { lighting: { on: false }, music: { on: true, volume: 45, track: 2 } } });
+
+  const command = async (actuator: string, body: object, ok: boolean) => {
+    const { id } = (await t.admin('POST', `/api/v1/coops/${coop.id}/actuators/${actuator}`, body)).json().command;
+    await esp('POST', '/api/v1/device/telemetry', {});
+    assert.equal((await esp('POST', `/api/v1/device/commands/${id}/ack`, ok ? { ok } : { ok, error: 'rusak' })).statusCode, 200);
+  };
+
+  await command('lighting', { on: true }, true);
+  assert.equal((await dash()).lighting.on, true);
+  await command('lighting', { on: false }, false);
+  assert.equal((await dash()).lighting.on, true);
+  // volume baru, lagu tetap dari laporan terakhir
+  await command('music', { on: true, volume: 70 }, true);
+  assert.deepEqual({ ...(await dash()).music, reportedAt: null }, { on: true, volume: 70, track: 2, reportedAt: null });
+  // aktuator yang belum pernah dilaporkan
+  await command('water_pump', { on: true }, true);
+  assert.equal((await dash()).waterPump.on, true);
+});
+
 test('perintah kedaluwarsa tidak dikirim ke ESP', async () => {
   const t = await setup();
   const { coop, esp } = await coopWithDevice(t);

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, MUSIC_TRACKS, type Dashboard, type User } from '../../api.ts';
-import { parseVolume, type ControlKey, type getDashboardModel, type toChartSeries } from '../../state.ts';
+import { type ControlKey, type getDashboardModel, type toChartSeries } from '../../state.ts';
 import { Empty, Icon, Lottie, SectionHeading, StatePill } from './ui.tsx';
+import { useAutoVolume } from '../useAutoVolume.ts';
 
 type Model = ReturnType<typeof getDashboardModel>;
 type Series = ReturnType<typeof toChartSeries>;
@@ -79,53 +80,57 @@ export function Monitor({ model, temperature, humidity }: { model: Model; temper
 
 export type RunCommand = (key: ControlKey, body: { on: boolean; volume?: number; track?: number }) => void;
 
-export function Controls({ model, actuators, pending, run, notify }: {
+/** Slider volume: nilai dikirim otomatis setelah berhenti digeser. */
+function VolumeSlider({ music, busy, run }: { music: Dashboard['actuators']['music']; busy: boolean; run: RunCommand }) {
+  const volume = useAutoVolume(music.volume, busy, (next) => run('music', { on: music.on, volume: next }));
+  return <div className="volume-form"><label htmlFor="music-volume">Volume</label>
+    <div className="volume-row volume-slider"><input id="music-volume" type="range" min={0} max={100} step={1} value={volume.value} onChange={(e) => volume.change(Number(e.target.value))} aria-valuetext={`${volume.value}%`} /><output htmlFor="music-volume">{volume.value}%</output></div>
+  </div>;
+}
+
+export function Controls({ model, actuators, pending, run }: {
   model: Model; actuators: Dashboard['actuators']; pending: ReadonlySet<ControlKey>; run: RunCommand; notify: (text: string) => void;
 }) {
   const { waterPump, lighting, music } = actuators;
-  const volumeInput = useRef<HTMLInputElement>(null);
-  // laporan baru dari perangkat tidak boleh menimpa angka yang sedang diketik
+  // arah tombol yang terakhir ditekan, supaya label loading tahu "menyalakan" atau "mematikan"
+  const [intent, setIntent] = useState<Partial<Record<ControlKey, boolean>>>({});
   useEffect(() => {
-    const input = volumeInput.current;
-    if (input && document.activeElement !== input) input.value = String(music.volume ?? 50);
-  }, [music.volume]);
-
-  const sendVolume = (event: FormEvent) => {
-    event.preventDefault();
-    const input = volumeInput.current;
-    if (!input?.reportValidity()) return;
-    try {
-      const volume = parseVolume(input.value);
-      input.blur();
-      run('music', { on: music.on, volume });
-    } catch (error) {
-      notify(error instanceof Error ? error.message : String(error));
-    }
-  };
+    setIntent((current) => {
+      const kept = Object.fromEntries(Object.entries(current).filter(([key]) => pending.has(key as ControlKey)));
+      return Object.keys(kept).length === Object.keys(current).length ? current : kept;
+    });
+  }, [pending]);
 
   const button = (key: ControlKey, label: string, tone: string, active: boolean) => {
     const busy = pending.has(key);
-    return <button className={`action-button ${tone}${active ? ' is-active' : ''}`} type="button" aria-label={label} aria-pressed={active} aria-busy={busy} disabled={busy} onClick={() => run(key, { on: !active })}>
-      <span>{label}</span><span className="button-state">{busy ? 'Menunggu perangkat…' : active ? 'Matikan' : 'Nyalakan'}</span>
+    const target = intent[key];
+    const busyText = target === undefined ? 'Mengirim…' : target ? 'Menyalakan…' : 'Mematikan…';
+    return <button className={`action-button ${tone}${active ? ' is-active' : ''}${busy ? ' is-loading' : ''}`} type="button" aria-label={label} aria-pressed={active} aria-busy={busy} disabled={busy}
+      onClick={() => { setIntent((current) => ({ ...current, [key]: !active })); run(key, { on: !active }); }}>
+      <span>{label}</span>
+      <span className="button-state" aria-live="polite">{busy ? <><span className="spinner" aria-hidden="true" />{busyText}</> : active ? 'Matikan' : 'Nyalakan'}</span>
     </button>;
   };
+  const stateLine = (title: string, label: string) =>
+    <div className="control-state-line"><span>{title}</span><StatePill label={label} active={on(label)} /></div>;
 
   return <div className="page-stack">
-    <figure className="controls-scene-strip"><img src="/src/assets/stitch/coop-controls.jpg" alt="Ilustrasi kandang ayam dengan tenggeran dan tempat pakan" /><figcaption>{model.coopName} · {model.connectionLabel}</figcaption></figure>
+    <figure className="controls-scene-strip"><img src="/src/assets/stitch/coop-controls.jpg" alt="Ilustrasi kandang ayam dengan tenggeran dan tempat pakan" /><figcaption className={model.online ? 'is-online' : 'is-offline'}><span className="state-dot" aria-hidden="true" />{model.coopName} · {model.connectionLabel}</figcaption></figure>
+    {!model.online && <div className="offline-banner" role="status"><Icon name="info" /><span><strong>{model.connectionLabel}.</strong> Perintah menunggu sampai perangkat tersambung lagi dan dibatalkan bila lewat 60 detik.</span></div>}
     <div className="control-grid">
-      <article className="surface-card control-card"><div className="control-card-head"><span className="control-icon water-icon"><Lottie name="droplet" active={waterPump.on} fallback="water" /></span><span className="control-kicker">Air minum</span></div><h2>Pompa air</h2><p className="control-description">Nyalakan atau matikan pompa air.</p>
-        <div className="control-state-line"><span>Status pompa</span><strong>{model.pumpLabel}</strong></div>
+      <article className="surface-card control-card" data-on={waterPump.on}><div className="control-card-head"><span className="control-icon water-icon"><Lottie name="droplet" active={waterPump.on} fallback="water" /></span><span className="control-kicker">Air minum</span></div><h2>Pompa air</h2><p className="control-description">Nyalakan atau matikan pompa air.</p>
+        {stateLine('Status pompa', model.pumpLabel)}
         {button('waterPump', 'Pompa air', 'action-water', waterPump.on)}
       </article>
-      <article className="surface-card control-card"><div className="control-card-head"><span className="control-icon light-icon"><Lottie name="bulb" active={lighting.on} fallback="light" /></span><span className="control-kicker">Pencahayaan</span></div><h2>Lampu kandang</h2><p className="control-description">Nyalakan atau matikan lampu kandang.</p>
-        <div className="control-state-line"><span>Status lampu</span><strong>{model.lightingLabel}</strong></div>
+      <article className="surface-card control-card" data-on={lighting.on}><div className="control-card-head"><span className="control-icon light-icon"><Lottie name="bulb" active={lighting.on} fallback="light" /></span><span className="control-kicker">Pencahayaan</span></div><h2>Lampu kandang</h2><p className="control-description">Nyalakan atau matikan lampu kandang.</p>
+        {stateLine('Status lampu', model.lightingLabel)}
         {button('lighting', 'Lampu kandang', 'action-neutral', lighting.on)}
       </article>
-      <article className="surface-card control-card music-control-card"><div className="control-card-head"><span className="control-icon music-icon"><Lottie name="music" active={music.on} fallback="music" /></span><span className="control-kicker">Audio</span></div><h2>Musik kandang</h2><p className="control-description">Atur pemutar dan volume musik.</p>
-        <div className="control-state-line"><span>Status musik</span><strong>{model.musicLabel}</strong></div>
+      <article className="surface-card control-card music-control-card" data-on={music.on}><div className="control-card-head"><span className="control-icon music-icon"><Lottie name="music" active={music.on} fallback="music" /></span><span className="control-kicker">Audio</span></div><h2>Musik kandang</h2><p className="control-description">Atur pemutar dan volume musik.</p>
+        {stateLine('Status musik', model.musicLabel)}
         {button('music', 'Musik kandang', 'action-neutral', music.on)}
         <div className="volume-form"><label htmlFor="music-track">Lagu</label><div className="volume-row"><select id="music-track" value={music.track ?? 1} disabled={pending.has('music')} onChange={(e) => run('music', { on: music.on, track: Number(e.target.value) })}>{MUSIC_TRACKS.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}</select></div></div>
-        <form className="volume-form" id="volume-form" onSubmit={sendVolume}><label htmlFor="music-volume">Volume (%)</label><div className="volume-row"><input ref={volumeInput} id="music-volume" name="volume" type="number" inputMode="numeric" min={0} max={100} step={1} defaultValue={music.volume ?? 50} required /><button className="small-action" type="submit" disabled={pending.has('music')}>Kirim volume</button></div></form>
+        <VolumeSlider music={music} busy={pending.has('music')} run={run} />
       </article>
     </div>
   </div>;

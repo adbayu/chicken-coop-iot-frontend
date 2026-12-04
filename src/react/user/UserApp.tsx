@@ -119,8 +119,8 @@ function App() {
     let message: string;
     try {
       let { command } = await api.sendCommand(target, ACTUATOR_OF[key], body);
-      for (let i = 0; i < 35 && signedIn.current && (command.status === 'pending' || command.status === 'sent'); i += 1) {
-        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      for (let i = 0; i < 70 && signedIn.current && (command.status === 'pending' || command.status === 'sent'); i += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
         ({ command } = await api.command(command.id));
       }
       message = command.status === 'done' ? 'Perangkat menjalankan perintah.'

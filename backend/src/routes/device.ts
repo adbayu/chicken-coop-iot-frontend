@@ -77,7 +77,20 @@ export default async function deviceRoutes(app: FastifyInstance) {
     if (!command) throw fail(404, 'not_found', 'Perintah tidak ditemukan');
     if (command.status !== 'sent') throw fail(409, 'invalid_state', `Perintah berstatus ${command.status}`);
     const { ok, error = null } = request.body;
-    await db.prepare('UPDATE commands SET status = ?, done_at = ?, error = ? WHERE id = ?').run(ok ? 'done' : 'failed', Date.now(), ok ? null : error, command.id);
+    const now = Date.now();
+    await tx(db, async (t) => {
+      await t.prepare('UPDATE commands SET status = ?, done_at = ?, error = ? WHERE id = ?').run(ok ? 'done' : 'failed', now, ok ? null : error, command.id);
+      if (!ok) return;
+      // ESP sudah menjalankan perintah: tampilkan statusnya sekarang, jangan tunggu telemetri berikutnya (~10 dtk).
+      // Telemetri berikutnya tetap menimpa nilai ini (mis. pompa yang mati otomatis).
+      const { on, ...params } = JSON.parse(command.payload) as State;
+      const current = await t.prepare('SELECT params FROM actuator_state WHERE coop_id = ? AND actuator = ? FOR UPDATE')
+        .get<{ params: string }>(command.coop_id, command.actuator);
+      const merged = { ...(current ? JSON.parse(current.params) : {}), ...params };
+      await t.prepare(`INSERT INTO actuator_state (coop_id, actuator, is_on, params, reported_at) VALUES (?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE is_on = VALUES(is_on), params = VALUES(params), reported_at = VALUES(reported_at)`)
+        .run(command.coop_id, command.actuator, Number(on), JSON.stringify(merged), now);
+    });
     return { id: command.id, status: ok ? 'done' : 'failed' };
   });
 }
