@@ -1,4 +1,3 @@
-import { execSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
@@ -45,19 +44,12 @@ function copyAssets(): Plugin {
   };
 }
 
-/** Versi dari package.json + commit pendek dari git (kosong bila git tidak tersedia saat build). */
+/** Versi aplikasi dari package.json, ditampilkan di halaman login. */
 const appVersion = (JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { version: string }).version;
-function gitCommit(): string {
-  try {
-    return execSync('git rev-parse --short HEAD', { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-  } catch {
-    return '';
-  }
-}
 
 export default defineConfig({
   base: '/',
-  define: { __APP_VERSION__: JSON.stringify(appVersion), __APP_COMMIT__: JSON.stringify(gitCommit()) },
+  define: { __APP_VERSION__: JSON.stringify(appVersion) },
   plugins: [virtualIndex(), react(), copyAssets()],
   build: { target: 'es2022', rollupOptions: { input: entry } },
   server: {
