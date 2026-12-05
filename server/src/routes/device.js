@@ -1,5 +1,6 @@
 import { requireDevice } from '../auth.js';
 import { fail, tx } from '../db.js';
+import { evaluateTelemetry } from '../automation.js';
 // Perintah yang tidak diambil/di-ack dalam 60 detik dibatalkan, supaya pompa/lampu tidak menyala terlambat.
 export const COMMAND_TTL_MS = 60_000;
 export async function expireStaleCommands(db, coopId, now = Date.now()) {
@@ -42,6 +43,7 @@ export default async function deviceRoutes(app) {
             }
             await t.prepare('UPDATE devices SET last_seen_at = ?, firmware = COALESCE(?, firmware), rssi = COALESCE(?, rssi) WHERE id = ?')
                 .run(now, b.firmware ?? null, b.rssi ?? null, device.id);
+            await evaluateTelemetry(t, device.coop_id, b.temperature_c ?? null, b.humidity_pct ?? null, now);
             await expireStaleCommands(t, device.coop_id, now);
             const pending = await t.prepare(`SELECT id, actuator, payload FROM commands WHERE coop_id = ? AND status = 'pending' ORDER BY id FOR UPDATE`).all(device.coop_id);
             // hanya tandai yang benar-benar dikirim; perintah yang masuk sesudah SELECT tetap pending

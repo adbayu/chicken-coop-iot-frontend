@@ -12,12 +12,21 @@ function checkDate(date) {
     if (date > new Date(Date.now() + DAY_MS).toISOString().slice(0, 10))
         throw fail(400, 'validation', 'Tanggal tidak boleh di masa depan');
 }
-const view = (row) => ({
+// DECIMAL dibaca mysql2 sebagai string
+const num = (v) => (v == null ? null : Number(v));
+export const eggView = (row) => ({
     date: row.log_date, eggCount: row.egg_count, flockCount: row.flock_count, note: row.note, version: row.version,
-    updatedAt: iso(row.updated_at), updatedBy: row.updated_by_name,
+    feedKg: num(row.feed_kg), eggKg: num(row.egg_kg), updatedAt: iso(row.updated_at), updatedBy: row.updated_by_name,
 });
-const SELECT = `SELECT e.log_date, e.egg_count, e.flock_count, e.note, e.version, e.updated_at, u.name AS updated_by_name
+const view = eggView;
+export const EGG_SELECT = `SELECT e.log_date, e.egg_count, e.flock_count, e.note, e.version, e.feed_kg, e.egg_kg, e.updated_at, u.name AS updated_by_name
   FROM egg_logs e LEFT JOIN users u ON u.id = e.updated_by`;
+const SELECT = EGG_SELECT;
+const flockEventView = (row) => ({
+    id: row.id, date: row.event_date, kind: row.kind, count: row.count, flockAfter: row.flock_after, note: row.note,
+    createdAt: iso(row.created_at), createdBy: row.created_by_name,
+});
+const kg = { type: ['number', 'null'], minimum: 0, maximum: 100_000 };
 export default async function eggRoutes(app) {
     const { db } = app;
     app.addHook('preHandler', requireUser);
@@ -41,6 +50,7 @@ export default async function eggRoutes(app) {
         schema: { params: dateParams, body: { type: 'object', required: ['eggCount', 'version'], additionalProperties: false, properties: {
                     eggCount: { type: 'integer', minimum: 0, maximum: 1_000_000 },
                     note: { type: 'string', maxLength: 200 },
+                    feedKg: kg, eggKg: kg,
                     version: { type: ['integer', 'null'], minimum: 1 },
                 } } },
     }, async (request) => {
@@ -49,6 +59,8 @@ export default async function eggRoutes(app) {
         checkDate(date);
         const { eggCount, version } = request.body;
         const note = (request.body.note ?? '').trim();
+        const feedKg = request.body.feedKg ?? null;
+        const eggKg = request.body.eggKg ?? null;
         const now = Date.now();
         await tx(db, async (t) => {
             // kunci baris kandang: penyimpanan untuk kandang yang sama berjalan bergiliran
@@ -62,14 +74,14 @@ export default async function eggRoutes(app) {
                     : `Catatan ${date} sudah dihapus pengguna lain. Periksa data terbaru lalu simpan lagi.`);
             }
             if (current) {
-                await t.prepare(`UPDATE egg_logs SET egg_count = ?, flock_count = ?, note = ?, version = version + 1, updated_by = ?, updated_at = ?
-          WHERE coop_id = ? AND log_date = ?`).run(eggCount, coop.flock_count, note, request.user.id, now, coopId, date);
+                await t.prepare(`UPDATE egg_logs SET egg_count = ?, flock_count = ?, note = ?, feed_kg = ?, egg_kg = ?, version = version + 1, updated_by = ?, updated_at = ?
+          WHERE coop_id = ? AND log_date = ?`).run(eggCount, coop.flock_count, note, feedKg, eggKg, request.user.id, now, coopId, date);
             }
             else {
-                await t.prepare(`INSERT INTO egg_logs (coop_id, log_date, egg_count, flock_count, note, version, updated_by, updated_at)
-          VALUES (?, ?, ?, ?, ?, 1, ?, ?)`).run(coopId, date, eggCount, coop.flock_count, note, request.user.id, now);
+                await t.prepare(`INSERT INTO egg_logs (coop_id, log_date, egg_count, flock_count, note, feed_kg, egg_kg, version, updated_by, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).run(coopId, date, eggCount, coop.flock_count, note, feedKg, eggKg, request.user.id, now);
             }
-            await audit(t, request.user.id, 'egg_log_saved', 'coop', coopId, { date, eggCount });
+            await audit(t, request.user.id, 'egg_log_saved', 'coop', coopId, { date, eggCount, ...(feedKg != null && { feedKg }) });
         });
         return { log: view((await db.prepare(`${SELECT} WHERE e.coop_id = ? AND e.log_date = ?`).get(coopId, date))) };
     });
@@ -109,5 +121,51 @@ export default async function eggRoutes(app) {
             await audit(t, request.user.id, 'update_flock', 'coop', coopId, { from: expected, to: flockCount });
         });
         return { flockCount };
+    });
+    app.get('/coops/:id/flock-events', {
+        schema: { params: coopParam, querystring: { type: 'object', properties: { from: { type: 'string', pattern: DATE }, to: { type: 'string', pattern: DATE } } } },
+    }, async (request) => {
+        await assertCoopAccess(request, request.params.id);
+        const to = request.query.to ?? new Date(Date.now() + DAY_MS).toISOString().slice(0, 10);
+        const from = request.query.from ?? new Date(Date.parse(`${to}T00:00:00Z`) - 60 * DAY_MS).toISOString().slice(0, 10);
+        const rows = await db.prepare(`SELECT f.*, u.name AS created_by_name FROM flock_events f LEFT JOIN users u ON u.id = f.created_by
+      WHERE f.coop_id = ? AND f.event_date BETWEEN ? AND ? ORDER BY f.event_date DESC, f.id DESC LIMIT 500`).all(request.params.id, from, to);
+        return { from, to, events: rows.map(flockEventView) };
+    });
+    /**
+     * Catat ayam mati / afkir / tambahan; jumlah ayam kandang ikut berubah.
+     * expected = jumlah ayam yang terakhir dilihat pengguna, supaya dua pencatatan bersamaan tidak saling menimpa.
+     */
+    app.post('/coops/:id/flock-events', {
+        schema: { params: coopParam, body: { type: 'object', required: ['date', 'kind', 'count', 'expected'], additionalProperties: false, properties: {
+                    date: { type: 'string', pattern: DATE }, kind: { type: 'string', enum: ['mati', 'afkir', 'tambah'] },
+                    count: { type: 'integer', minimum: 1, maximum: 100_000 }, note: { type: 'string', maxLength: 200 },
+                    expected: { type: 'integer', minimum: 0 },
+                } } },
+    }, async (request, reply) => {
+        const coopId = request.params.id;
+        await assertCoopAccess(request, coopId);
+        const { date, kind, count, expected } = request.body;
+        checkDate(date);
+        const note = (request.body.note ?? '').trim();
+        const id = await tx(db, async (t) => {
+            const coop = await t.prepare('SELECT flock_count FROM coops WHERE id = ? FOR UPDATE').get(coopId);
+            if (!coop)
+                throw fail(404, 'not_found', 'Kandang tidak ditemukan');
+            if (coop.flock_count !== expected)
+                throw fail(409, 'conflict', `Jumlah ayam baru saja diubah pengguna lain menjadi ${coop.flock_count} ekor. Periksa lalu catat lagi.`);
+            const after = kind === 'tambah' ? coop.flock_count + count : coop.flock_count - count;
+            if (after < 0)
+                throw fail(400, 'validation', `Jumlah melebihi populasi sekarang (${coop.flock_count} ekor).`);
+            if (after > 100_000)
+                throw fail(400, 'validation', 'Populasi maksimal 100000 ekor.');
+            await t.prepare('UPDATE coops SET flock_count = ? WHERE id = ?').run(after, coopId);
+            const inserted = await t.prepare(`INSERT INTO flock_events (coop_id, event_date, kind, count, flock_after, note, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(coopId, date, kind, count, after, note, request.user.id, Date.now());
+            await audit(t, request.user.id, 'flock_event', 'coop', coopId, { date, kind, count, from: coop.flock_count, to: after });
+            return inserted.lastInsertRowid;
+        });
+        const row = await db.prepare('SELECT f.*, u.name AS created_by_name FROM flock_events f LEFT JOIN users u ON u.id = f.created_by WHERE f.id = ?').get(id);
+        return reply.code(201).send({ event: flockEventView(row) });
     });
 }

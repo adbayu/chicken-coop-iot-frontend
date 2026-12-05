@@ -39,7 +39,19 @@ export async function openDb(url) {
         .filter((part) => part && !part.split('\n').every((line) => line.trim().startsWith('--')));
     for (const statement of statements)
         await pool.query(statement);
+    for (const [table, column, ddl] of COLUMNS)
+        await ensureColumn(pool, table, column, ddl);
     return db;
+}
+/** Kolom yang ditambahkan setelah tabelnya sudah ada di produksi (CREATE TABLE IF NOT EXISTS tidak mengubahnya). */
+const COLUMNS = [
+    ['egg_logs', 'feed_kg', 'DECIMAL(9,2) NULL'],
+    ['egg_logs', 'egg_kg', 'DECIMAL(9,2) NULL'],
+];
+async function ensureColumn(pool, table, column, ddl) {
+    const [rows] = await pool.query('SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [table, column]);
+    if (!rows.length)
+        await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${ddl}`);
 }
 /** Jalankan fn(t) dalam satu transaksi; t memakai koneksi yang sama dengan BEGIN. */
 export async function tx(db, fn) {

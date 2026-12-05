@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { requireAdmin, createUser, getUser, publicUser, hashPassword, newToken, sha256 } from '../auth.js';
 import { audit, fail, iso, tx } from '../db.js';
+import { alertView } from '../automation.js';
+import { EGG_SELECT, eggView } from './eggs.js';
 const name = { type: 'string', minLength: 1, maxLength: 80, pattern: '\\S' };
 const role = { type: 'string', enum: ['admin', 'pengguna'] };
 const idParam = { type: 'object', properties: { id: { type: 'string', maxLength: 64 } } };
@@ -11,6 +13,15 @@ const coopFields = {
     status: { type: 'string', enum: ['aktif', 'nonaktif'] },
 };
 const ONLINE_WINDOW_MS = 60_000;
+/** Kelompok aksi audit_log untuk filter log admin. Perintah alat diambil dari tabel commands (kategori 'alat'). */
+const CATEGORIES = {
+    telur: ['egg_log_saved', 'egg_log_deleted'],
+    populasi: ['update_flock', 'flock_event'],
+    pengguna: ['create_user', 'update_user', 'set_coop_members', 'set_user_coops', 'register', 'change_password'],
+    kandang: ['create_coop', 'update_coop', 'update_rules'],
+    perangkat: ['create_device', 'update_device', 'rotate_device_key', 'delete_device'],
+};
+const categoryOf = (action) => (Object.entries(CATEGORIES).find(([, list]) => list.includes(action))?.[0] ?? 'lainnya');
 function coopView(row) {
     return {
         id: row.id, name: row.name, location: row.location, flockCount: row.flock_count, status: row.status,
@@ -180,6 +191,154 @@ export default async function adminRoutes(app) {
                 id: r.id, actorId: r.actor_id, actorName: r.actor_name ?? 'Sistem', action: r.action,
                 targetType: r.target_type, targetId: r.target_id, detail: JSON.parse(r.detail), createdAt: iso(r.created_at),
             })),
+        };
+    });
+    /* ---------- pengguna: kandang yang boleh diakses ---------- */
+    app.put('/admin/users/:id/coops', {
+        schema: { params: idParam, body: { type: 'object', required: ['coopIds'], additionalProperties: false, properties: {
+                    coopIds: { type: 'array', maxItems: 500, uniqueItems: true, items: { type: 'string', maxLength: 64 } },
+                } } },
+    }, async (request) => {
+        const userId = request.params.id;
+        if (!await getUser(db, userId))
+            throw fail(404, 'not_found', 'Pengguna tidak ditemukan');
+        const { coopIds } = request.body;
+        for (const coopId of coopIds) {
+            if (!await db.prepare('SELECT 1 AS ok FROM coops WHERE id = ?').get(coopId))
+                throw fail(400, 'unknown_coop', 'Kandang tidak ditemukan');
+        }
+        await tx(db, async (t) => {
+            await t.prepare('DELETE FROM coop_members WHERE user_id = ?').run(userId);
+            for (const coopId of coopIds)
+                await t.prepare('INSERT INTO coop_members (coop_id, user_id) VALUES (?, ?)').run(coopId, userId);
+            await audit(t, request.user.id, 'set_user_coops', 'user', userId, { coopIds });
+        });
+        return { user: await getUser(db, userId) };
+    });
+    /* ---------- perangkat: hapus ---------- */
+    app.delete('/admin/devices/:id', { schema: { params: idParam } }, async (request) => {
+        const row = await db.prepare('SELECT * FROM devices WHERE id = ?').get(request.params.id);
+        if (!row)
+            throw fail(404, 'not_found', 'Perangkat tidak ditemukan');
+        await tx(db, async (t) => {
+            // pembacaan sensor dari perangkat ini ikut terhapus (FK telemetry -> devices)
+            const removed = await t.prepare('DELETE FROM telemetry WHERE device_id = ?').run(row.id);
+            await t.prepare('DELETE FROM devices WHERE id = ?').run(row.id);
+            await audit(t, request.user.id, 'delete_device', 'device', row.id, { name: row.name, coopId: row.coop_id, telemetryRows: removed.changes });
+        });
+        return { ok: true };
+    });
+    /* ---------- produksi: telur & populasi semua kandang ---------- */
+    const DATE = { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' };
+    app.get('/admin/eggs', {
+        schema: { querystring: { type: 'object', required: ['from', 'to'], properties: { from: DATE, to: DATE, coopId: { type: 'string', maxLength: 64 } } } },
+    }, async (request) => {
+        const { from, to, coopId } = request.query;
+        if (from > to)
+            throw fail(400, 'validation', '"from" harus sebelum "to"');
+        const rows = await db.prepare(`${EGG_SELECT.replace('SELECT ', 'SELECT e.coop_id, ')} WHERE e.log_date BETWEEN ? AND ? ${coopId ? 'AND e.coop_id = ?' : ''}
+      ORDER BY e.log_date DESC, e.coop_id LIMIT 5000`).all(from, to, ...(coopId ? [coopId] : []));
+        const events = await db.prepare(`SELECT f.coop_id, f.id, f.event_date, f.kind, f.count, f.flock_after, f.note, f.created_at, u.name AS created_by_name
+      FROM flock_events f LEFT JOIN users u ON u.id = f.created_by WHERE f.event_date BETWEEN ? AND ? ${coopId ? 'AND f.coop_id = ?' : ''}
+      ORDER BY f.event_date DESC, f.id DESC LIMIT 5000`)
+            .all(from, to, ...(coopId ? [coopId] : []));
+        return {
+            from, to,
+            logs: rows.map((r) => ({ coopId: r.coop_id, ...eggView(r) })),
+            flockEvents: events.map((e) => ({
+                coopId: e.coop_id, id: e.id, date: e.event_date, kind: e.kind, count: e.count, flockAfter: e.flock_after, note: e.note,
+                createdAt: iso(e.created_at), createdBy: e.created_by_name,
+            })),
+        };
+    });
+    /* ---------- peringatan semua kandang ---------- */
+    app.get('/admin/alerts', {
+        schema: { querystring: { type: 'object', properties: {
+                    status: { type: 'string', enum: ['open', 'all'] }, coopId: { type: 'string', maxLength: 64 }, limit: { type: 'integer', minimum: 1, maximum: 500 },
+                } } },
+    }, async (request) => {
+        const { status = 'all', coopId, limit = 100 } = request.query;
+        const where = [status === 'open' ? 'a.resolved_at IS NULL' : '1 = 1', coopId ? 'a.coop_id = ?' : '1 = 1'].join(' AND ');
+        const rows = await db.prepare(`SELECT a.*, c.name AS coop_name FROM alerts a JOIN coops c ON c.id = a.coop_id WHERE ${where}
+      ORDER BY a.resolved_at IS NULL DESC, a.id DESC LIMIT ?`).all(...(coopId ? [coopId] : []), limit);
+        return { alerts: rows.map(alertView) };
+    });
+    /* ---------- log gabungan (perubahan data + perintah alat) dengan filter ---------- */
+    app.get('/admin/logs', {
+        schema: { querystring: { type: 'object', properties: {
+                    from: { type: 'integer', minimum: 0 }, to: { type: 'integer', minimum: 0 },
+                    coopId: { type: 'string', maxLength: 64 }, actorId: { type: 'string', maxLength: 64 },
+                    category: { type: 'string', enum: [...Object.keys(CATEGORIES), 'alat'] },
+                    before: { type: 'integer', minimum: 1 }, limit: { type: 'integer', minimum: 1, maximum: 1000 },
+                } } },
+    }, async (request) => {
+        const q = request.query;
+        const limit = q.limit ?? 100;
+        const from = q.from ?? 0;
+        // before = kursor halaman berikutnya (epoch ms item terakhir); to = batas atas filter tanggal
+        const to = Math.min(q.to ?? Number.MAX_SAFE_INTEGER, (q.before ?? Number.MAX_SAFE_INTEGER) - 1);
+        const items = [];
+        if (!q.category || q.category === 'alat') {
+            const where = ['c.created_at BETWEEN ? AND ?'];
+            const args = [from, to];
+            if (q.coopId) {
+                where.push('c.coop_id = ?');
+                args.push(q.coopId);
+            }
+            if (q.actorId) {
+                where.push(q.actorId === 'system' ? 'c.requested_by IS NULL' : 'c.requested_by = ?');
+                if (q.actorId !== 'system')
+                    args.push(q.actorId);
+            }
+            const rows = await db.prepare(`SELECT c.id, c.coop_id, c.actuator, c.payload, c.status, c.error, c.created_at, c.requested_by, u.name AS actor_name, k.name AS coop_name
+        FROM commands c LEFT JOIN users u ON u.id = c.requested_by LEFT JOIN coops k ON k.id = c.coop_id
+        WHERE ${where.join(' AND ')} ORDER BY c.created_at DESC, c.id DESC LIMIT ?`)
+                .all(...args, limit);
+            for (const c of rows) {
+                items.push({
+                    id: `cmd-${c.id}`, at: c.created_at, category: 'alat', action: 'actuator_command',
+                    actor: { id: c.requested_by, name: c.requested_by ? c.actor_name : null }, coop: { id: c.coop_id, name: c.coop_name },
+                    target: null, detail: { actuator: c.actuator, ...JSON.parse(c.payload), status: c.status, error: c.error },
+                });
+            }
+        }
+        if (q.category !== 'alat') {
+            const actions = q.category ? CATEGORIES[q.category] : Object.values(CATEGORIES).flat();
+            const where = ['a.created_at BETWEEN ? AND ?', 'a.action IN (?)'];
+            const args = [from, to, actions];
+            if (q.coopId) {
+                where.push(`(CASE a.target_type WHEN 'coop' THEN a.target_id WHEN 'device' THEN d.coop_id END) = ?`);
+                args.push(q.coopId);
+            }
+            if (q.actorId) {
+                where.push(q.actorId === 'system' ? 'a.actor_id IS NULL' : 'a.actor_id = ?');
+                if (q.actorId !== 'system')
+                    args.push(q.actorId);
+            }
+            const rows = await db.prepare(`SELECT a.*, u.name AS actor_name, k.name AS coop_name, k.id AS coop_ref, tu.name AS target_user, d.name AS device_name
+        FROM audit_log a
+        LEFT JOIN users u ON u.id = a.actor_id
+        LEFT JOIN devices d ON a.target_type = 'device' AND d.id = a.target_id
+        LEFT JOIN users tu ON a.target_type = 'user' AND tu.id = a.target_id
+        LEFT JOIN coops k ON k.id = (CASE a.target_type WHEN 'coop' THEN a.target_id WHEN 'device' THEN d.coop_id END)
+        WHERE ${where.join(' AND ')} ORDER BY a.created_at DESC, a.id DESC LIMIT ?`)
+                .all(...args, limit);
+            for (const r of rows) {
+                const detail = JSON.parse(r.detail);
+                items.push({
+                    id: `log-${r.id}`, at: r.created_at, category: categoryOf(r.action), action: r.action,
+                    actor: { id: r.actor_id, name: r.actor_id ? r.actor_name : null },
+                    coop: r.coop_ref ? { id: r.coop_ref, name: r.coop_name } : null,
+                    target: r.target_type === 'user' ? (r.target_user ?? null) : r.target_type === 'device' ? (r.device_name ?? detail.name ?? null) : null,
+                    detail,
+                });
+            }
+        }
+        items.sort((a, b) => b.at - a.at);
+        const page = items.slice(0, limit);
+        return {
+            items: page.map(({ at, ...rest }) => ({ ...rest, at: iso(at) })),
+            nextBefore: page.length === limit ? page[page.length - 1].at : null,
         };
     });
 }
