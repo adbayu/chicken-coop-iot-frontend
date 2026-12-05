@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { api, MUSIC_TRACKS, type Dashboard, type User } from '../../api.ts';
+import { api, MUSIC_TRACKS, type ActivityItem, type Dashboard, type User } from '../../api.ts';
+import { describeActivity } from '../../activity.ts';
 import { type ControlKey, type getDashboardModel, type toChartSeries } from '../../state.ts';
 import { Empty, Icon, Lottie, SectionHeading, StatePill } from './ui.tsx';
 import { useAutoVolume } from '../useAutoVolume.ts';
+import { ShareMenu } from './Share.tsx';
+import { coopStatusText } from '../../share-text.ts';
 
 type Model = ReturnType<typeof getDashboardModel>;
 type Series = ReturnType<typeof toChartSeries>;
@@ -21,11 +24,11 @@ function Status({ icon, title, label, active = on(label) }: { icon: string; titl
   return <div className="environment-status"><span className="module-icon"><Icon name={icon} /></span><div><small>{title}</small><StatePill label={label} active={active} /></div></div>;
 }
 
-export function Home({ model }: { model: Model }) {
+export function Home({ model, notify }: { model: Model; notify: (text: string) => void }) {
   return <div className="page-stack home-dashboard">
     <section className="coop-hero">
       <div className="coop-hero-art"><img className="coop-hero-photo" src="/src/assets/commons/red-hens-coop.jpg" alt="Ayam Rhode Island Red berkumpul di dalam kandang" width="1400" height="1246" fetchPriority="high" /></div>
-      <div className="coop-hero-copy"><p className="eyebrow">Selamat datang, {model.displayName}</p><h2>Kondisi kandang hari ini</h2><p>{model.coopName} · suhu, kelembapan, dan perangkat.</p><div className="coop-hero-actions"><div className="coop-connection-status"><StatePill label={model.connectionLabel} active={model.online} /></div><Link className="primary-button coop-hero-link" to="/app/monitor">Monitoring <Icon name="arrow" /></Link></div></div>
+      <div className="coop-hero-copy"><p className="eyebrow">Selamat datang, {model.displayName}</p><h2>Kondisi kandang hari ini</h2><p>{model.coopName} · suhu, kelembapan, dan perangkat.</p><div className="coop-hero-actions"><div className="coop-connection-status"><StatePill label={model.connectionLabel} active={model.online} /></div><Link className="primary-button coop-hero-link" to="/app/monitor">Monitoring <Icon name="arrow" /></Link><ShareMenu className="coop-hero-share" title="Bagikan kondisi kandang" getText={() => coopStatusText(model)} notify={notify} /></div></div>
       <div className="coop-flock-count"><span>Jumlah ayam</span><strong>{model.flockCount}</strong><small>ekor</small></div>
     </section>
     <section className="environment-masthead" aria-label="Ringkasan lingkungan kandang">
@@ -36,8 +39,8 @@ export function Home({ model }: { model: Model }) {
       <div className="quick-menu-grid">
         <Link className="quick-menu-tile" to="/app/monitor"><span className="quick-menu-icon"><Icon name="activity" /></span><span className="quick-menu-copy"><strong>Monitoring</strong><small>Suhu dan kelembapan</small></span></Link>
         <Link className="quick-menu-tile" to="/app/controls"><span className="quick-menu-icon"><Icon name="sliders" /></span><span className="quick-menu-copy"><strong>Kontrol</strong><small>Pompa, lampu, dan musik</small></span></Link>
-        <Link className="quick-menu-tile quick-menu-camera" to="/app/camera"><img className="quick-menu-photo" src="/src/assets/commons/red-hens-coop.jpg" alt="" aria-hidden="true" /><span className="quick-menu-copy"><strong>Kamera</strong><small>Belum tersedia</small></span></Link>
-        <Link className="quick-menu-tile" to="/app/notifications"><span className="quick-menu-icon"><Icon name="bell" /></span><span className="quick-menu-copy"><strong>Notifikasi</strong><small>Belum tersedia</small></span></Link>
+        <Link className="quick-menu-tile quick-menu-camera" to="/app/eggs"><img className="quick-menu-photo" src="/src/assets/commons/red-hens-coop.jpg" alt="" aria-hidden="true" /><span className="quick-menu-copy"><strong>Catatan telur</strong><small>Telur harian dan jumlah ayam</small></span></Link>
+        <Link className="quick-menu-tile" to="/app/notifications"><span className="quick-menu-icon"><Icon name="bell" /></span><span className="quick-menu-copy"><strong>Notifikasi</strong><small>Aktivitas anggota kandang</small></span></Link>
       </div>
     </section>
   </div>;
@@ -81,10 +84,10 @@ export function Monitor({ model, temperature, humidity }: { model: Model; temper
 export type RunCommand = (key: ControlKey, body: { on: boolean; volume?: number; track?: number }) => void;
 
 /** Slider volume: nilai dikirim otomatis setelah berhenti digeser. */
-function VolumeSlider({ music, busy, run }: { music: Dashboard['actuators']['music']; busy: boolean; run: RunCommand }) {
+function VolumeSlider({ music, busy, disabled, run }: { music: Dashboard['actuators']['music']; busy: boolean; disabled: boolean; run: RunCommand }) {
   const volume = useAutoVolume(music.volume, busy, (next) => run('music', { on: music.on, volume: next }));
   return <div className="volume-form"><label htmlFor="music-volume">Volume</label>
-    <div className="volume-row volume-slider"><input id="music-volume" type="range" min={0} max={100} step={1} value={volume.value} onChange={(e) => volume.change(Number(e.target.value))} aria-valuetext={`${volume.value}%`} /><output htmlFor="music-volume">{volume.value}%</output></div>
+    <div className="volume-row volume-slider"><input id="music-volume" type="range" min={0} max={100} step={1} disabled={disabled} value={volume.value} onChange={(e) => volume.change(Number(e.target.value))} aria-valuetext={`${volume.value}%`} /><output htmlFor="music-volume">{volume.value}%</output></div>
   </div>;
 }
 
@@ -92,6 +95,8 @@ export function Controls({ model, actuators, pending, run }: {
   model: Model; actuators: Dashboard['actuators']; pending: ReadonlySet<ControlKey>; run: RunCommand; notify: (text: string) => void;
 }) {
   const { waterPump, lighting, music } = actuators;
+  // perangkat offline: perintah tidak akan sampai, jadi kontrol dikunci sampai tersambung lagi
+  const offline = !model.online;
   // arah tombol yang terakhir ditekan, supaya label loading tahu "menyalakan" atau "mematikan"
   const [intent, setIntent] = useState<Partial<Record<ControlKey, boolean>>>({});
   useEffect(() => {
@@ -102,10 +107,12 @@ export function Controls({ model, actuators, pending, run }: {
   }, [pending]);
 
   const button = (key: ControlKey, label: string, tone: string, active: boolean) => {
-    const busy = pending.has(key);
-    const target = intent[key];
-    const busyText = target === undefined ? 'Mengirim…' : target ? 'Menyalakan…' : 'Mematikan…';
-    return <button className={`action-button ${tone}${active ? ' is-active' : ''}${busy ? ' is-loading' : ''}`} type="button" aria-label={label} aria-pressed={active} aria-busy={busy} disabled={busy}
+    // remote = perintah dari pengguna lain yang belum selesai
+    const remote = actuators[key].busy && !pending.has(key);
+    const busy = pending.has(key) || remote;
+    const target = remote ? undefined : intent[key];
+    const busyText = remote ? 'Diproses pengguna lain…' : target === undefined ? 'Mengirim…' : target ? 'Menyalakan…' : 'Mematikan…';
+    return <button className={`action-button ${tone}${active ? ' is-active' : ''}${busy ? ' is-loading' : ''}${offline && !busy ? ' is-offline' : ''}`} type="button" aria-label={label} aria-pressed={active} aria-busy={busy} disabled={busy || offline}
       onClick={() => { setIntent((current) => ({ ...current, [key]: !active })); run(key, { on: !active }); }}>
       <span>{label}</span>
       <span className="button-state" aria-live="polite">{busy ? <><span className="spinner" aria-hidden="true" />{busyText}</> : active ? 'Matikan' : 'Nyalakan'}</span>
@@ -116,21 +123,21 @@ export function Controls({ model, actuators, pending, run }: {
 
   return <div className="page-stack">
     <figure className="controls-scene-strip"><img src="/src/assets/stitch/coop-controls.jpg" alt="Ilustrasi kandang ayam dengan tenggeran dan tempat pakan" /><figcaption className={model.online ? 'is-online' : 'is-offline'}><span className="state-dot" aria-hidden="true" />{model.coopName} · {model.connectionLabel}</figcaption></figure>
-    {!model.online && <div className="offline-banner" role="status"><Icon name="info" /><span><strong>{model.connectionLabel}.</strong> Perintah menunggu sampai perangkat tersambung lagi dan dibatalkan bila lewat 60 detik.</span></div>}
+    {!model.online && <div className="offline-banner" role="status"><Icon name="info" /><span><strong>{model.connectionLabel}.</strong> Kontrol dinonaktifkan sampai perangkat tersambung lagi.</span></div>}
     <div className="control-grid">
-      <article className="surface-card control-card" data-on={waterPump.on}><div className="control-card-head"><span className="control-icon water-icon"><Lottie name="droplet" active={waterPump.on} fallback="water" /></span><span className="control-kicker">Air minum</span></div><h2>Pompa air</h2><p className="control-description">Nyalakan atau matikan pompa air.</p>
+      <article className="surface-card control-card" data-on={!offline && waterPump.on}><div className="control-card-head"><span className="control-icon water-icon"><Lottie name="droplet" active={!offline && waterPump.on} fallback="water" /></span><span className="control-kicker">Air minum</span></div><h2>Pompa air</h2><p className="control-description">Nyalakan atau matikan pompa air.</p>
         {stateLine('Status pompa', model.pumpLabel)}
         {button('waterPump', 'Pompa air', 'action-water', waterPump.on)}
       </article>
-      <article className="surface-card control-card" data-on={lighting.on}><div className="control-card-head"><span className="control-icon light-icon"><Lottie name="bulb" active={lighting.on} fallback="light" /></span><span className="control-kicker">Pencahayaan</span></div><h2>Lampu kandang</h2><p className="control-description">Nyalakan atau matikan lampu kandang.</p>
+      <article className="surface-card control-card" data-on={!offline && lighting.on}><div className="control-card-head"><span className="control-icon light-icon"><Lottie name="bulb" active={!offline && lighting.on} fallback="light" /></span><span className="control-kicker">Pencahayaan</span></div><h2>Lampu kandang</h2><p className="control-description">Nyalakan atau matikan lampu kandang.</p>
         {stateLine('Status lampu', model.lightingLabel)}
         {button('lighting', 'Lampu kandang', 'action-neutral', lighting.on)}
       </article>
-      <article className="surface-card control-card music-control-card" data-on={music.on}><div className="control-card-head"><span className="control-icon music-icon"><Lottie name="music" active={music.on} fallback="music" /></span><span className="control-kicker">Audio</span></div><h2>Musik kandang</h2><p className="control-description">Atur pemutar dan volume musik.</p>
+      <article className="surface-card control-card music-control-card" data-on={!offline && music.on}><div className="control-card-head"><span className="control-icon music-icon"><Lottie name="music" active={!offline && music.on} fallback="music" /></span><span className="control-kicker">Audio</span></div><h2>Musik kandang</h2><p className="control-description">Atur pemutar dan volume musik.</p>
         {stateLine('Status musik', model.musicLabel)}
         {button('music', 'Musik kandang', 'action-neutral', music.on)}
-        <div className="volume-form"><label htmlFor="music-track">Lagu</label><div className="volume-row"><select id="music-track" value={music.track ?? 1} disabled={pending.has('music')} onChange={(e) => run('music', { on: music.on, track: Number(e.target.value) })}>{MUSIC_TRACKS.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}</select></div></div>
-        <VolumeSlider music={music} busy={pending.has('music')} run={run} />
+        <div className="volume-form"><label htmlFor="music-track">Lagu</label><div className="volume-row"><select id="music-track" value={music.track ?? 1} disabled={offline || pending.has('music') || music.busy} onChange={(e) => run('music', { on: music.on, track: Number(e.target.value) })}>{MUSIC_TRACKS.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}</select></div></div>
+        <VolumeSlider music={music} busy={pending.has('music') || music.busy} disabled={offline} run={run} />
       </article>
     </div>
   </div>;
@@ -140,8 +147,20 @@ export function Camera() {
   return <div className="page-stack"><section className="surface-card camera-view-card"><SectionHeading title="Kamera kandang" detail="Area kandang." /><Empty icon="camera" title="Kamera belum tersedia" detail="Belum ada kamera yang terhubung ke sistem." /></section></div>;
 }
 
-export function Notifications() {
-  return <div className="page-stack"><section className="surface-card notifications-card"><SectionHeading title="Pemberitahuan kandang" detail="Peringatan dari kandang." /><Empty icon="bell" title="Belum tersedia" detail="Pemberitahuan otomatis belum diaktifkan di server." /></section></div>;
+/** Log aktivitas kandang: siapa menyalakan/mematikan alat, mencatat telur, atau mengubah jumlah ayam. */
+export function Notifications({ activity, meId, coopName }: { activity: ActivityItem[] | null; meId: string; coopName: string }) {
+  const when = (iso: string) => new Date(iso).toLocaleString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return <div className="page-stack"><section className="surface-card notifications-card"><SectionHeading title="Aktivitas kandang" detail={`Semua yang dilakukan anggota ${coopName || 'kandang'}, terbaru di atas.`} />
+    {!activity ? <Empty icon="info" title="Memuat aktivitas" detail="Mengambil log kandang…" />
+      : !activity.length ? <Empty icon="bell" title="Belum ada aktivitas" detail="Aktivitas menyalakan atau mematikan alat dan catatan telur akan muncul di sini." />
+        : <ol className="activity-list">{activity.map((item) => {
+          const view = describeActivity(item, meId);
+          return <li key={item.id} className={`activity-item${item.actor.id === meId ? ' is-mine' : ''}`} data-on={view.on}>
+            <span className="activity-icon"><Icon name={view.icon} /></span>
+            <div className="activity-copy"><p>{view.text}</p><small><time dateTime={item.at}>{when(item.at)}</time>{view.label && <span className={`activity-result is-${view.tone}`}>{view.label}</span>}</small></div>
+          </li>;
+        })}</ol>}
+  </section></div>;
 }
 
 export function Profile({ user, onSaved, onLogout }: { user: User; onSaved: (user: User) => void; onLogout: () => void }) {

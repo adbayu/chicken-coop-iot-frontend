@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { getDashboardModel, normalizePage, parseVolume, toChartSeries } from '../src/state.ts';
 import type { Dashboard } from '../src/api.ts';
 
-const off = { on: false, reportedAt: null };
+const off = { on: false, reportedAt: null, busy: false };
 const empty: Dashboard = {
   coop: { id: 'a', name: 'Kandang A', location: '', flockCount: 5 },
   connection: { online: false, lastSeenAt: null },
@@ -29,15 +29,31 @@ test('laporan perangkat dipetakan ke label', () => {
   const at = '2026-12-03T00:00:00.000Z';
   const model = getDashboardModel('Rani', {
     ...empty,
-    connection: { online: false, lastSeenAt: at },
+    connection: { online: true, lastSeenAt: at },
     telemetry: { recordedAt: at, temperatureC: 28, humidityPercent: 66.66 },
-    actuators: { ...empty.actuators, waterPump: { on: true, reportedAt: at }, lighting: { on: false, reportedAt: at } },
+    actuators: { ...empty.actuators, waterPump: { on: true, reportedAt: at, busy: false }, lighting: { on: false, reportedAt: at, busy: false } },
   });
   assert.equal(model.temperatureC, '28.0');
   assert.equal(model.humidityPercent, '66.7');
   assert.equal(model.pumpLabel, 'Menyala');
   assert.equal(model.lightingLabel, 'Mati');
+  assert.equal(model.connectionLabel, 'Perangkat online');
+});
+
+test('perangkat offline: status alat tidak diketahui, bukan laporan lama', () => {
+  const at = '2026-12-03T00:00:00.000Z';
+  const model = getDashboardModel('Rani', {
+    ...empty,
+    connection: { online: false, lastSeenAt: at },
+    actuators: { ...empty.actuators, lighting: { on: false, reportedAt: at, busy: false } },
+  });
+  assert.equal(model.lightingLabel, 'Tidak diketahui');
   assert.equal(model.connectionLabel, 'Perangkat offline');
+});
+
+test('halaman kamera disembunyikan selama fiturnya belum pasti', () => {
+  assert.equal(normalizePage('camera'), 'home');
+  assert.equal(normalizePage('eggs'), 'eggs');
 });
 
 test('volume hanya bilangan bulat 0-100', () => {

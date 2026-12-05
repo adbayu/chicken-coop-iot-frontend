@@ -21,7 +21,11 @@ export interface Device {
   rssi: number | null; hasApiKey: boolean; status: 'online' | 'offline'; lastSeenAt: string | null; createdAt: string;
 }
 export interface TelemetryPoint { recordedAt: string; temperatureC: number | null; humidityPercent: number | null }
-export interface ActuatorReport { on: boolean; reportedAt: string | null }
+/** busy = ada perintah (dari siapa pun) yang belum selesai untuk alat ini. */
+export interface ActuatorReport { on: boolean; reportedAt: string | null; busy: boolean }
+export interface EggLog {
+  date: string; eggCount: number; flockCount: number; note: string; version: number; updatedAt: string; updatedBy: string | null;
+}
 export interface Dashboard {
   coop: CoopSummary;
   connection: { online: boolean; lastSeenAt: string | null };
@@ -31,6 +35,11 @@ export interface Dashboard {
     music: ActuatorReport & { volume: number | null; track: number | null };
   };
 }
+export type ActivityItem = { id: string; at: string; actor: { id: string | null; name: string | null } } & (
+  | { kind: 'command'; actuator: Actuator; payload: { on: boolean; volume?: number; track?: number }; status: Command['status']; error: string | null; doneAt: string | null }
+  | { kind: 'egg'; action: 'egg_log_saved' | 'egg_log_deleted'; detail: { date: string; eggCount?: number } }
+  | { kind: 'flock'; action: 'update_flock'; detail: { from: number; to: number } }
+);
 export interface Command {
   id: number; coopId: string; actuator: Actuator; status: 'pending' | 'sent' | 'done' | 'failed' | 'expired';
   createdAt: string; sentAt: string | null; doneAt: string | null; error: string | null;
@@ -85,6 +94,12 @@ export const api = {
   sendCommand: (coopId: string, actuator: Actuator, body: { on: boolean; volume?: number; track?: number }) =>
     call<{ command: Command }>('POST', `/coops/${id(coopId)}/actuators/${actuator}`, body),
   command: (commandId: number) => call<{ command: Command }>('GET', `/commands/${commandId}`),
+  activity: (coopId: string, limit = 50) => call<{ items: ActivityItem[] }>('GET', `/coops/${id(coopId)}/activity?limit=${limit}`),
+  eggs: (coopId: string, from: string, to: string) => call<{ logs: EggLog[] }>('GET', `/coops/${id(coopId)}/eggs?from=${from}&to=${to}`),
+  saveEggs: (coopId: string, date: string, body: { eggCount: number; note: string; version: number | null }) =>
+    call<{ log: EggLog }>('PUT', `/coops/${id(coopId)}/eggs/${date}`, body),
+  deleteEggs: (coopId: string, date: string, version: number) => call<{ ok: true }>('DELETE', `/coops/${id(coopId)}/eggs/${date}?version=${version}`),
+  setFlock: (coopId: string, flockCount: number, expected: number) => call<{ flockCount: number }>('PATCH', `/coops/${id(coopId)}/flock`, { flockCount, expected }),
 
   admin: {
     users: () => call<{ users: User[] }>('GET', '/admin/users'),

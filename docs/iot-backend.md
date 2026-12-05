@@ -1,6 +1,6 @@
 # Panduan integrasi IoT Smart Poultry
 
-Panduan ini mengadaptasi [dokumen integrasi PR #3 karya Hafizh Raharja](https://github.com/egafiandra/chicken-coop-iot-frontend/blob/159d546d3cdd631ad21a07fbd3c1f6c3de5d3275/docs/iot-backend.md) untuk firmware ESP32-C3 SuperMini versi 1.1.1 di [`firmware/smart_poultry/`](../firmware/smart_poultry/).
+Panduan ini mengadaptasi [dokumen integrasi PR #3 karya Hafizh Raharja](https://github.com/egafiandra/chicken-coop-iot-frontend/blob/159d546d3cdd631ad21a07fbd3c1f6c3de5d3275/docs/iot-backend.md) untuk firmware ESP32-C3 SuperMini versi 1.1.2 di [`firmware/smart_poultry/`](../firmware/smart_poultry/).
 
 ## Arsitektur
 
@@ -11,7 +11,7 @@ Browser  --HTTPS-->  Server (Fastify + MySQL)  <--HTTPS (tiap 10 dtk)--  ESP32-C
                                                                           `- DFPlayer Mini
 ```
 
-Panel web membaca data dan mengirim perintah melalui Fastify. ESP32 menghubungi alamat server yang sama melalui koneksi keluar. Firmware versi 1.0.0 di PR #3 melayani API lokal saja. Upload versi 1.1.1 agar perangkat tersinkronisasi dengan dashboard ini.
+Panel web membaca data dan mengirim perintah melalui Fastify. ESP32 menghubungi alamat server yang sama melalui koneksi keluar. Firmware versi 1.0.0 di PR #3 melayani API lokal saja. Upload versi 1.1.2 agar perangkat tersinkronisasi dengan dashboard ini.
 
 ESP mengambil perintah saat mengirim telemetri sekitar tiap 10 detik. Setelah menjalankannya, ESP langsung mengirim konfirmasi. Konfirmasi sukses langsung memperbarui status aktuator di panel. Telemetri berikutnya tetap menjadi acuan, misalnya saat pompa mati otomatis.
 
@@ -131,4 +131,4 @@ curl --fail-with-body -H "Authorization: Bearer $DEVICE_API_KEY" http://smartpou
 - Jadwal lampu/musik dan lama pompa (`pump.maxS`) hanya bisa diatur lewat API lokal; panel web belum punya halamannya.
 - Permintaan ke server menunggu koneksi dan hasil HTTP. Keduanya punya timeout 4 detik. Timer pompa bisa terlambat saat server tidak merespons.
 - Pelampung toren mekanis tidak terbaca, jadi status air dan pakan tidak ada.
-- Firmware versi 1.1.1 sudah dikompilasi dan belum diuji di perangkat asli.
+- Firmware versi 1.1.2 sudah dikompilasi dan belum diuji di perangkat asli.

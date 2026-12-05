@@ -152,13 +152,13 @@ export default function Landing() {
                   <p>Putar musik untuk menenangkan ayam, lengkap dengan pengatur volume.</p>
                 </article>
 
-                <article data-lottie-host className="cell cell--wide">
+                <article className="cell cell--wide">
                   <div className="cell-top">
-                    <span className="cell-ico" aria-hidden="true"><span className="lottie" data-lottie="camera" data-lottie-mode="hover" data-lottie-active="false"><span className="lottie-fallback"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="6" width="18" height="14" rx="2.5" /><circle cx="12" cy="13" r="3.5" /><path d="M8 6l1.5-2h5L16 6" /></svg></span></span></span>
-                    <span className="cell-tag cell-tag--soon">Segera</span>
+                    <span className="cell-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3c3.6 0 6.5 5.2 6.5 9.6A6.5 6.5 0 0 1 5.5 12.6C5.5 8.2 8.4 3 12 3Z" /><path d="M9 14.5c.4 1.4 1.6 2.4 3 2.5" /></svg></span>
+                    <span className="cell-tag">Pencatatan</span>
                   </div>
-                  <h3>Kamera kandang</h3>
-                  <p>Belum tersedia. Direncanakan setelah perangkat kamera terpasang.</p>
+                  <h3>Catatan telur harian</h3>
+                  <p>Catat jumlah telur setiap hari, perbarui jumlah ayam, lalu unduh laporannya sebagai PDF.</p>
                   <div className="cell-strip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
                 </article>
               </div>

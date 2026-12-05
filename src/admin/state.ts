@@ -1,3 +1,4 @@
+import { FEATURES } from '../features.ts';
 /** Fungsi murni panel admin. Semua data berasal dari backend (src/api.ts); tidak ada data bawaan. */
 import type { Device, TelemetryPoint, User } from '../api.ts';
 
@@ -5,7 +6,7 @@ export type AdminPage = 'dashboard' | 'riwayat' | 'users' | 'coops' | 'control' 
 export type ThemeName = 'aurora' | 'sore' | 'night';
 export type ThemeChoice = 'auto' | ThemeName;
 
-const PAGES = new Set<string>(['dashboard', 'riwayat', 'users', 'coops', 'control', 'notifications', 'rules', 'cameras', 'logs', 'settings']);
+const PAGES = new Set<string>(['dashboard', 'riwayat', 'users', 'coops', 'control', 'notifications', 'rules', ...(FEATURES.camera ? ['cameras'] : []), 'logs', 'settings']);
 
 export function normalizeAdminPage(page: string | null | undefined): AdminPage {
   return page && PAGES.has(page) ? (page as AdminPage) : 'dashboard';

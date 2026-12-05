@@ -1,1 +1,1 @@
-export type PageId = 'login' | 'signup' | 'home' | 'monitor' | 'controls' | 'camera' | 'notifications' | 'profile';
+export type PageId = 'login' | 'signup' | 'home' | 'monitor' | 'controls' | 'eggs' | 'camera' | 'notifications' | 'profile';

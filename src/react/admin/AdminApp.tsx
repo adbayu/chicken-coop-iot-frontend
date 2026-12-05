@@ -6,10 +6,11 @@ import { Gate } from './Gate.tsx';
 import { ModalView, type Modal } from './Modal.tsx';
 import { Icon, ErrorBox } from './ui.tsx';
 import { Control, Coops, DashboardPage, History, Logs, Settings, THEMES, Unavailable, Users } from './views.tsx';
+import { FEATURES } from '../../features.ts';
 import '../../admin/styles.css';
 
 interface NavItem { id: AdminPage; label: string; icon: string; title: string; lede: string }
-const NAV: NavItem[] = [
+const ALL_NAV: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: 'grid', title: 'Dashboard', lede: 'Ringkasan kandang, perangkat, dan pengguna.' },
   { id: 'riwayat', label: 'Riwayat', icon: 'calendar', title: 'Riwayat sensor', lede: 'Pembacaan suhu dan kelembapan 24 jam terakhir.' },
   { id: 'users', label: 'Pengguna', icon: 'users', title: 'Pengguna', lede: 'Kelola akun pengguna dan admin.' },
@@ -21,6 +22,7 @@ const NAV: NavItem[] = [
   { id: 'logs', label: 'Log', icon: 'logs', title: 'Log aktivitas', lede: '100 perubahan terakhir.' },
   { id: 'settings', label: 'Pengaturan', icon: 'gear', title: 'Pengaturan', lede: 'Akun admin dan tampilan.' },
 ];
+const NAV = ALL_NAV.filter((n) => n.id !== 'cameras' || FEATURES.camera);
 const BOTTOM_IDS: AdminPage[] = ['dashboard', 'users', 'coops', 'control'];
 const THEME_KEY = 'smart-poultry-admin-theme-v2';
 const pathOf = (id: AdminPage) => (id === 'dashboard' ? '/admin' : `/admin/${id}`);
@@ -165,6 +167,8 @@ function App() {
       await reload();
     } catch (error) {
       text = handleError(error);
+      // mis. 409 karena pengguna lain lebih dulu mengubah data: tampilkan keadaan terbaru
+      void reload();
     }
     inFlight.current.delete(key);
     setPending(new Set(inFlight.current));
