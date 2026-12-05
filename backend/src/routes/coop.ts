@@ -1,4 +1,5 @@
-import { requireUser, assertCoopAccess } from '../auth.js';
+import { requireUser, requireAdmin, assertCoopAccess } from '../auth.js';
+import { TIME_ZONE as TIME_ZONE_NAME, alertView, closeDisabledAlerts, loadRules, rulesView, type AlertRow, type Rules } from '../automation.js';
 import { audit, fail, iso, tx } from '../db.js';
 import { COMMAND_TTL_MS, expireStaleCommands } from './device.js';
 import { ONLINE_WINDOW_MS } from './admin.js';
@@ -56,16 +57,27 @@ export default async function coopRoutes(app: FastifyInstance) {
     };
   });
 
-  app.get<{ Params: IdParams; Querystring: { from?: string; to?: string; limit?: number } }>('/coops/:id/telemetry', {
+  app.get<{ Params: IdParams; Querystring: { from?: string; to?: string; limit?: number; bucket?: number } }>('/coops/:id/telemetry', {
     schema: { params: coopParam, querystring: { type: 'object', properties: {
       from: { type: 'string', format: 'date-time' }, to: { type: 'string', format: 'date-time' },
       limit: { type: 'integer', minimum: 1, maximum: 10_000 },
+      // bucket (detik): rata-rata per selang, untuk rentang panjang (mis. 900 = per 15 menit)
+      bucket: { type: 'integer', minimum: 60, maximum: 86_400 },
     } } },
   }, async (request) => {
     await assertCoopAccess(request, request.params.id);
     const to = request.query.to ? Date.parse(request.query.to) : Date.now();
     const from = request.query.from ? Date.parse(request.query.from) : to - DAY_MS;
     if (from > to) throw fail(400, 'validation', '"from" harus sebelum "to"');
+    if (to - from > 93 * DAY_MS) throw fail(400, 'validation', 'Rentang maksimal 93 hari');
+    if (request.query.bucket) {
+      const size = request.query.bucket * 1000;
+      const buckets = await db.prepare(`SELECT FLOOR(recorded_at / ?) AS slot, AVG(temperature_c) AS temperature_c, AVG(humidity_pct) AS humidity_pct
+        FROM telemetry WHERE coop_id = ? AND recorded_at BETWEEN ? AND ? GROUP BY slot ORDER BY slot LIMIT ?`)
+        .all<{ slot: number; temperature_c: number | null; humidity_pct: number | null }>(size, request.params.id, from, to, request.query.limit ?? 10_000);
+      const round = (v: number | null) => (v == null ? null : Math.round(Number(v) * 10) / 10);
+      return { from: iso(from), to: iso(to), points: buckets.map((r) => telemetryView({ recorded_at: Number(r.slot) * size, temperature_c: round(r.temperature_c), humidity_pct: round(r.humidity_pct) })) };
+    }
     const rows = await db.prepare(`SELECT * FROM telemetry WHERE coop_id = ? AND recorded_at BETWEEN ? AND ?
       ORDER BY recorded_at DESC, id DESC LIMIT ?`).all<TelemetryRow>(request.params.id, from, to, request.query.limit ?? 2000);
     return { from: iso(from), to: iso(to), points: rows.reverse().map(telemetryView) };
@@ -122,7 +134,7 @@ export default async function coopRoutes(app: FastifyInstance) {
       .all<CommandRow & { requested_by: string | null; name: string | null }>(coopId, limit);
     const logs = await db.prepare(`SELECT a.id, a.action, a.detail, a.created_at, a.actor_id, u.name FROM audit_log a
       LEFT JOIN users u ON u.id = a.actor_id
-      WHERE a.target_type = 'coop' AND a.target_id = ? AND a.action IN ('egg_log_saved', 'egg_log_deleted', 'update_flock')
+      WHERE a.target_type = 'coop' AND a.target_id = ? AND a.action IN ('egg_log_saved', 'egg_log_deleted', 'update_flock', 'flock_event')
       ORDER BY a.id DESC LIMIT ?`).all<{ id: number; action: string; detail: string; created_at: number; actor_id: string | null; name: string | null }>(coopId, limit);
     const items = [
       ...commands.map((c) => ({
@@ -130,7 +142,7 @@ export default async function coopRoutes(app: FastifyInstance) {
         actuator: c.actuator, payload: JSON.parse(c.payload), status: c.status, error: c.error, doneAt: iso(c.done_at),
       })),
       ...logs.map((l) => ({
-        id: `log-${l.id}`, kind: l.action === 'update_flock' ? 'flock' as const : 'egg' as const, at: l.created_at,
+        id: `log-${l.id}`, kind: l.action === 'update_flock' || l.action === 'flock_event' ? 'flock' as const : 'egg' as const, at: l.created_at,
         actor: { id: l.actor_id, name: l.name }, action: l.action, detail: JSON.parse(l.detail),
       })),
     ].sort((a, b) => b.at - a.at).slice(0, limit);
@@ -145,5 +157,58 @@ export default async function coopRoutes(app: FastifyInstance) {
     await assertCoopAccess(request, row.coop_id);
     await expireStaleCommands(db, row.coop_id);
     return { command: commandView((await db.prepare('SELECT * FROM commands WHERE id = ?').get<CommandRow>(row.id))!) };
+  });
+
+  /* ---------- aturan & peringatan ---------- */
+
+  app.get<{ Params: IdParams }>('/coops/:id/rules', { schema: { params: coopParam } }, async (request) => {
+    await assertCoopAccess(request, request.params.id);
+    const row = await db.prepare(`SELECT r.*, u.name AS updated_by_name FROM coop_rules r LEFT JOIN users u ON u.id = r.updated_by WHERE r.coop_id = ?`)
+      .get<Parameters<typeof rulesView>[0]>(request.params.id);
+    return { rules: rulesView(row), timeZone: TIME_ZONE_NAME };
+  });
+
+  const limitNum = (min: number, max: number) => ({ type: ['number', 'null'], minimum: min, maximum: max });
+  const hhmm = { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' };
+  app.put<{ Params: IdParams; Body: Rules }>('/coops/:id/rules', {
+    preHandler: requireAdmin,
+    schema: { params: coopParam, body: { type: 'object', additionalProperties: false,
+      required: ['tempMin', 'tempMax', 'humMin', 'humMax', 'offlineMin', 'lightSchedule'], properties: {
+        tempMin: limitNum(-20, 60), tempMax: limitNum(-20, 60), humMin: limitNum(0, 100), humMax: limitNum(0, 100),
+        offlineMin: { type: ['integer', 'null'], minimum: 1, maximum: 1440 },
+        lightSchedule: { type: 'array', maxItems: 4, items: { type: 'object', required: ['on', 'off'], additionalProperties: false, properties: { on: hhmm, off: hhmm } } },
+      } } },
+  }, async (request) => {
+    const coopId = request.params.id;
+    await assertCoopAccess(request, coopId);
+    const r = request.body;
+    if (r.tempMin != null && r.tempMax != null && r.tempMin >= r.tempMax) throw fail(400, 'validation', 'Suhu minimum harus di bawah suhu maksimum');
+    if (r.humMin != null && r.humMax != null && r.humMin >= r.humMax) throw fail(400, 'validation', 'Kelembapan minimum harus di bawah maksimum');
+    if (r.lightSchedule.some((w) => w.on === w.off)) throw fail(400, 'validation', 'Jam nyala dan mati tidak boleh sama');
+    const times = r.lightSchedule.flatMap((w) => [w.on, w.off]);
+    if (new Set(times).size !== times.length) throw fail(400, 'validation', 'Ada jam jadwal lampu yang dipakai dua kali');
+    const now = Date.now();
+    await tx(db, async (t) => {
+      await t.prepare(`INSERT INTO coop_rules (coop_id, temp_min, temp_max, hum_min, hum_max, offline_min, light_schedule, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE temp_min = VALUES(temp_min), temp_max = VALUES(temp_max),
+        hum_min = VALUES(hum_min), hum_max = VALUES(hum_max), offline_min = VALUES(offline_min), light_schedule = VALUES(light_schedule),
+        updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)`)
+        .run(coopId, r.tempMin, r.tempMax, r.humMin, r.humMax, r.offlineMin, JSON.stringify(r.lightSchedule), request.user.id, now);
+      await closeDisabledAlerts(t, coopId, r, now);
+      await audit(t, request.user.id, 'update_rules', 'coop', coopId, r);
+    });
+    return { rules: await loadRules(db, coopId) };
+  });
+
+  app.get<{ Params: IdParams; Querystring: { status?: 'open' | 'all'; limit?: number } }>('/coops/:id/alerts', {
+    schema: { params: coopParam, querystring: { type: 'object', properties: {
+      status: { type: 'string', enum: ['open', 'all'] }, limit: { type: 'integer', minimum: 1, maximum: 200 },
+    } } },
+  }, async (request) => {
+    await assertCoopAccess(request, request.params.id);
+    const openOnly = request.query.status === 'open';
+    const rows = await db.prepare(`SELECT a.*, c.name AS coop_name FROM alerts a JOIN coops c ON c.id = a.coop_id
+      WHERE a.coop_id = ? ${openOnly ? 'AND a.resolved_at IS NULL' : ''} ORDER BY a.id DESC LIMIT ?`).all<AlertRow>(request.params.id, request.query.limit ?? 50);
+    return { alerts: rows.map(alertView) };
   });
 }

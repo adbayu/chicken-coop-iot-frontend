@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { api, MUSIC_TRACKS, type ActivityItem, type Dashboard, type User } from '../../api.ts';
+import { api, MUSIC_TRACKS, type ActivityItem, type Alert, type Dashboard, type User } from '../../api.ts';
+import { alertDuration, describeAlert } from '../../alerts.ts';
 import { describeActivity } from '../../activity.ts';
 import { type ControlKey, type getDashboardModel, type toChartSeries } from '../../state.ts';
 import { Empty, Icon, Lottie, SectionHeading, StatePill } from './ui.tsx';
@@ -24,8 +25,20 @@ function Status({ icon, title, label, active = on(label) }: { icon: string; titl
   return <div className="environment-status"><span className="module-icon"><Icon name={icon} /></span><div><small>{title}</small><StatePill label={label} active={active} /></div></div>;
 }
 
-export function Home({ model, notify }: { model: Model; notify: (text: string) => void }) {
+function AlertCards({ alerts }: { alerts: Alert[] }) {
+  const when = (iso: string) => new Date(iso).toLocaleString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return <ol className="alert-cards">{alerts.map((a) => {
+    const d = describeAlert(a);
+    return <li key={a.id} className={`alert-card${a.resolvedAt ? ' is-resolved' : ''}`}>
+      <span className="alert-card-icon"><Icon name={a.kind === 'offline' ? 'wifi' : a.kind.startsWith('temp') ? 'thermometer' : 'droplet'} /></span>
+      <div><p><strong>{d.title}</strong> {d.text}</p><small>{a.resolvedAt ? 'Selesai' : 'Berlangsung'} · mulai {when(a.startedAt)} · {alertDuration(a)}</small></div>
+    </li>;
+  })}</ol>;
+}
+
+export function Home({ model, notify, alerts }: { model: Model; notify: (text: string) => void; alerts: Alert[] }) {
   return <div className="page-stack home-dashboard">
+    {alerts.length > 0 && <section className="surface-card alert-banner" role="alert"><AlertCards alerts={alerts} /><Link className="secondary-button" to="/app/notifications">Lihat notifikasi</Link></section>}
     <section className="coop-hero">
       <div className="coop-hero-art"><img className="coop-hero-photo" src="/src/assets/commons/red-hens-coop.jpg" alt="Ayam Rhode Island Red berkumpul di dalam kandang" width="1400" height="1246" fetchPriority="high" /></div>
       <div className="coop-hero-copy"><p className="eyebrow">Selamat datang, {model.displayName}</p><h2>Kondisi kandang hari ini</h2><p>{model.coopName} · suhu, kelembapan, dan perangkat.</p><div className="coop-hero-actions"><div className="coop-connection-status"><StatePill label={model.connectionLabel} active={model.online} /></div><Link className="primary-button coop-hero-link" to="/app/monitor">Monitoring <Icon name="arrow" /></Link><ShareMenu className="coop-hero-share" title="Bagikan kondisi kandang" getText={() => coopStatusText(model)} notify={notify} /></div></div>
@@ -148,9 +161,13 @@ export function Camera() {
 }
 
 /** Log aktivitas kandang: siapa menyalakan/mematikan alat, mencatat telur, atau mengubah jumlah ayam. */
-export function Notifications({ activity, meId, coopName }: { activity: ActivityItem[] | null; meId: string; coopName: string }) {
+export function Notifications({ activity, alerts, meId, coopName }: { activity: ActivityItem[] | null; alerts: Alert[]; meId: string; coopName: string }) {
   const when = (iso: string) => new Date(iso).toLocaleString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  return <div className="page-stack"><section className="surface-card notifications-card"><SectionHeading title="Aktivitas kandang" detail={`Semua yang dilakukan anggota ${coopName || 'kandang'}, terbaru di atas.`} />
+  return <div className="page-stack">
+    <section className="surface-card notifications-card"><SectionHeading title="Peringatan kandang" detail="Suhu, kelembapan, dan perangkat offline. Batasnya diatur admin." />
+      {alerts.length ? <AlertCards alerts={alerts} /> : <Empty icon="bell" title="Semua aman" detail="Belum ada peringatan untuk kandang ini." />}
+    </section>
+    <section className="surface-card notifications-card"><SectionHeading title="Aktivitas kandang" detail={`Semua yang dilakukan anggota ${coopName || 'kandang'}, terbaru di atas.`} />
     {!activity ? <Empty icon="info" title="Memuat aktivitas" detail="Mengambil log kandang…" />
       : !activity.length ? <Empty icon="bell" title="Belum ada aktivitas" detail="Aktivitas menyalakan atau mematikan alat dan catatan telur akan muncul di sini." />
         : <ol className="activity-list">{activity.map((item) => {

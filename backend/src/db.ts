@@ -58,7 +58,20 @@ export async function openDb(url: string): Promise<Db> {
     .map((part) => part.trim().replace(/;$/, ''))
     .filter((part) => part && !part.split('\n').every((line) => line.trim().startsWith('--')));
   for (const statement of statements) await pool.query(statement);
+  for (const [table, column, ddl] of COLUMNS) await ensureColumn(pool, table, column, ddl);
   return db;
+}
+
+/** Kolom yang ditambahkan setelah tabelnya sudah ada di produksi (CREATE TABLE IF NOT EXISTS tidak mengubahnya). */
+const COLUMNS: [string, string, string][] = [
+  ['egg_logs', 'feed_kg', 'DECIMAL(9,2) NULL'],
+  ['egg_logs', 'egg_kg', 'DECIMAL(9,2) NULL'],
+];
+
+async function ensureColumn(pool: mysql.Pool, table: string, column: string, ddl: string): Promise<void> {
+  const [rows] = await pool.query<mysql.RowDataPacket[]>(
+    'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [table, column]);
+  if (!rows.length) await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${ddl}`);
 }
 
 /** Jalankan fn(t) dalam satu transaksi; t memakai koneksi yang sama dengan BEGIN. */
@@ -90,7 +103,7 @@ export async function truncateAll(db: Db): Promise<void> {
   }
 }
 
-export async function audit(db: Queryable, actorId: string, action: string, targetType: string, targetId: string, detail: object = {}): Promise<void> {
+export async function audit(db: Queryable, actorId: string | null, action: string, targetType: string, targetId: string, detail: object = {}): Promise<void> {
   await db
     .prepare('INSERT INTO audit_log (actor_id, action, target_type, target_id, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .run(actorId, action, targetType, targetId, JSON.stringify(detail), Date.now());

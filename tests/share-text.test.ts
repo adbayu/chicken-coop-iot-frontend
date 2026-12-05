@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { coopStatusText, eggDayText, eggMonthText, telegramUrl, whatsappUrl } from '../src/share-text.ts';
 
-const log = (date: string, eggCount: number) => ({ date, eggCount, flockCount: 20, note: '', version: 1, updatedAt: '2026-12-05T00:00:00Z', updatedBy: 'Rani' });
+const log = (date: string, eggCount: number) => ({ date, eggCount, flockCount: 20, note: '', version: 1, updatedAt: '2026-12-05T00:00:00Z', updatedBy: 'Rani', feedKg: null, eggKg: null });
 
 test('teks kondisi kandang memuat sensor dan status alat apa adanya', () => {
   const text = coopStatusText({ coopName: 'Kandang A', connectionLabel: 'Perangkat online', flockCount: '20', temperatureC: '28.4', humidityPercent: '—', pumpLabel: 'Mati', lightingLabel: 'Menyala', musicLabel: 'Tidak diketahui' }, new Date(2026, 11, 5, 8, 0));

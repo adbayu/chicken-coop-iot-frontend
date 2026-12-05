@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Navigate, useLocation } from 'react-router-dom';
-import { api, ApiError, type ActivityItem, type CoopSummary, type Dashboard, type TelemetryPoint, type User } from '../../api.ts';
+import { api, ApiError, type ActivityItem, type Alert, type CoopSummary, type Dashboard, type TelemetryPoint, type User } from '../../api.ts';
 import { describeActivity, unseenFromOthers } from '../../activity.ts';
+import { describeAlert } from '../../alerts.ts';
 import { ACTUATOR_OF, getDashboardModel, normalizePage, toChartSeries, type ControlKey } from '../../state.ts';
 import { attachScrollReveal } from '../../scroll-reveal.ts';
 import { attachFeatureEntryCards, shouldPlayFeatureEntry } from '../../feature-entry.ts';
@@ -31,8 +32,8 @@ const PAGES = ALL_PAGES.filter((p) => p.id !== 'camera' || FEATURES.camera);
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-interface CoopData { dashboard: Dashboard | null; history: TelemetryPoint[]; activity: ActivityItem[] | null; error: string }
-const NO_DATA: CoopData = { dashboard: null, history: [], activity: null, error: '' };
+interface CoopData { dashboard: Dashboard | null; history: TelemetryPoint[]; activity: ActivityItem[] | null; alerts: Alert[]; error: string }
+const NO_DATA: CoopData = { dashboard: null, history: [], activity: null, alerts: [], error: '' };
 const seenKey = (userId: string, coopId: string) => `smart-poultry-activity-seen:${userId}:${coopId}`;
 function readSeen(key: string) { try { return window.localStorage.getItem(key); } catch { return null; } }
 function writeSeen(key: string, at: string) { try { window.localStorage.setItem(key, at); } catch { /* mode privat */ } }
@@ -62,6 +63,7 @@ function App() {
   const [pending, setPending] = useState<ReadonlySet<ControlKey>>(new Set());
   const signedIn = useRef(false);
   const knownActivity = useRef<{ coopId: string; ids: Set<string> } | null>(null);
+  const knownAlerts = useRef<{ coopId: string; ids: Set<number> } | null>(null);
   const meId = useRef('');
   meId.current = user?.id ?? '';
   const wanted = useRef('');
@@ -83,9 +85,16 @@ function App() {
 
   const loadCoop = useCallback(async (id: string) => {
     try {
-      const [dashboard, telemetry, activity] = await Promise.all([api.dashboard(id), api.telemetry(id, new Date(Date.now() - 30 * 60_000)), api.activity(id)]);
+      const [dashboard, telemetry, activity, alerts] = await Promise.all([
+        api.dashboard(id), api.telemetry(id, new Date(Date.now() - 30 * 60_000)), api.activity(id), api.alerts(id, 'all', 20),
+      ]);
       if (wanted.current !== id) return;
-      setData({ dashboard, history: telemetry.points, activity: activity.items, error: '' });
+      setData({ dashboard, history: telemetry.points, activity: activity.items, alerts: alerts.alerts, error: '' });
+      // peringatan yang baru muncul sejak muatan sebelumnya -> beri tahu sekali
+      const knownA = knownAlerts.current;
+      const opened = alerts.alerts.filter((a) => !a.resolvedAt && knownA?.coopId === id && !knownA.ids.has(a.id));
+      if (opened.length) notify(`Peringatan: ${describeAlert(opened[0]).title}. ${describeAlert(opened[0]).text}`);
+      knownAlerts.current = { coopId: id, ids: new Set(alerts.alerts.filter((a) => !a.resolvedAt).map((a) => a.id)) };
       // aktivitas baru dari pengguna lain di kandang yang sama -> beri tahu sekilas
       const known = knownActivity.current;
       if (known?.coopId === id) {
@@ -213,8 +222,10 @@ function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, 
   useEffect(() => {
     if (pageId === 'notifications' && newestAt && readSeen(seenStorageKey) !== newestAt) { writeSeen(seenStorageKey, newestAt); markRead((n) => n + 1); }
   }, [pageId, newestAt, seenStorageKey]);
-  const unread = pageId === 'notifications' ? 0 : unseenFromOthers(data.activity ?? [], user.id, readSeen(seenStorageKey)).length;
-  const badge = unread > 0 && <span className="unread-badge" aria-label={`${unread} aktivitas baru`}>{unread > 9 ? '9+' : unread}</span>;
+  const openAlerts = data.alerts.filter((a) => !a.resolvedAt);
+  // peringatan yang masih berlangsung selalu dihitung, aktivitas hanya yang belum dilihat
+  const unread = openAlerts.length + (pageId === 'notifications' ? 0 : unseenFromOthers(data.activity ?? [], user.id, readSeen(seenStorageKey)).length);
+  const badge = unread > 0 && <span className={`unread-badge${openAlerts.length ? ' is-alert' : ''}`} aria-label={`${unread} pemberitahuan baru`}>{unread > 9 ? '9+' : unread}</span>;
   const initials = (user.name || 'Pengguna').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
 
   useEffect(() => {
@@ -245,10 +256,10 @@ function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, 
       </section></div>;
     }
     if (pageId === 'monitor') return <Monitor model={model} temperature={toChartSeries(data.history, 'temperatureC')} humidity={toChartSeries(data.history, 'humidityPercent')} />;
-    if (pageId === 'notifications') return <Notifications activity={data.activity} meId={user.id} coopName={data.dashboard.coop.name} />;
+    if (pageId === 'notifications') return <Notifications activity={data.activity} alerts={data.alerts} meId={user.id} coopName={data.dashboard.coop.name} />;
     if (pageId === 'eggs') return <Eggs key={coopId} coopId={coopId} dashboard={data.dashboard} notify={notify} reloadDashboard={reload} />;
     if (pageId === 'controls') return <Controls key={coopId} model={model} actuators={data.dashboard.actuators} pending={pending} run={run} notify={notify} />;
-    return <Home model={model} notify={notify} />;
+    return <Home model={model} notify={notify} alerts={openAlerts} />;
   };
 
   return <div className="app-shell">

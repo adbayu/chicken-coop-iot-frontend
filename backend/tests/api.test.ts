@@ -278,7 +278,7 @@ test('catatan telur: pengguna kandang bisa simpan, ubah, hapus; simpanan bersama
 
   const first = await req('PUT', url, { eggCount: 9, note: ' pagi ', version: null });
   assert.equal(first.statusCode, 200);
-  assert.deepEqual({ ...first.json().log, updatedAt: null }, { date: '2026-12-01', eggCount: 9, flockCount: 12, note: 'pagi', version: 1, updatedAt: null, updatedBy: 'Rani' });
+  assert.deepEqual({ ...first.json().log, updatedAt: null }, { date: '2026-12-01', eggCount: 9, flockCount: 12, note: 'pagi', version: 1, feedKg: null, eggKg: null, updatedAt: null, updatedBy: 'Rani' });
 
   // dua orang membuka versi 1 lalu menyimpan: yang kedua ditolak
   const [x, y] = await Promise.all([req('PUT', url, { eggCount: 10, version: 1 }), t.admin('PUT', url, { eggCount: 11, version: 1 })]);
@@ -333,4 +333,134 @@ test('log aktivitas: anggota kandang melihat siapa menyalakan/mematikan alat dan
   assert.deepEqual([egg.actor.name, egg.detail], ['Rani', { date: '2026-12-01', eggCount: 9 }]);
   assert.deepEqual([pump.actor.name, pump.actuator, pump.payload, pump.status], ['Admin', 'water_pump', { on: false }, 'pending']);
   assert.deepEqual([lamp.actor.name, lamp.actuator, lamp.payload, lamp.status], ['Rani', 'lighting', { on: true }, 'done']);
+});
+
+test('populasi: ayam mati/afkir mengurangi, tambah menambah; data basi ditolak', async () => {
+  const t = await setup();
+  const { coop } = await coopWithDevice(t);
+  const { user, req } = await registerUser(t);
+  await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] });
+  const mati = await req('POST', `/api/v1/coops/${coop.id}/flock-events`, { date: '2026-12-01', kind: 'mati', count: 2, note: 'sakit', expected: 12 });
+  assert.equal(mati.statusCode, 201);
+  assert.equal(mati.json().event.flockAfter, 10);
+  const stale = await t.admin('POST', `/api/v1/coops/${coop.id}/flock-events`, { date: '2026-12-01', kind: 'afkir', count: 1, expected: 12 });
+  assert.equal(stale.statusCode, 409);
+  assert.equal((await t.admin('POST', `/api/v1/coops/${coop.id}/flock-events`, { date: '2026-12-02', kind: 'afkir', count: 11, expected: 10 })).statusCode, 400);
+  assert.equal((await t.admin('POST', `/api/v1/coops/${coop.id}/flock-events`, { date: '2026-12-02', kind: 'tambah', count: 5, expected: 10 })).json().event.flockAfter, 15);
+  const list = (await req('GET', `/api/v1/coops/${coop.id}/flock-events?from=2026-12-01&to=2026-12-31`)).json().events;
+  assert.deepEqual(list.map((e: { kind: string }) => e.kind), ['tambah', 'mati']);
+  assert.equal(list[1].createdBy, 'Rani');
+  assert.equal((await req('GET', `/api/v1/coops/${coop.id}/dashboard`)).json().coop.flockCount, 15);
+});
+
+test('catatan harian menyimpan pakan dan berat telur; admin melihat rekap semua kandang', async () => {
+  const t = await setup();
+  const { coop } = await coopWithDevice(t);
+  const saved = await t.admin('PUT', `/api/v1/coops/${coop.id}/eggs/2026-12-01`, { eggCount: 10, feedKg: 1.35, eggKg: 0.62, version: null });
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.json().log.feedKg, 1.35);
+  assert.equal(saved.json().log.eggKg, 0.62);
+  const all = (await t.admin('GET', '/api/v1/admin/eggs?from=2026-12-01&to=2026-12-31')).json();
+  assert.equal(all.logs.length, 1);
+  assert.equal(all.logs[0].coopId, coop.id);
+  const { req } = await registerUser(t);
+  assert.equal((await req('GET', '/api/v1/admin/eggs?from=2026-12-01&to=2026-12-31')).statusCode, 403);
+});
+
+test('aturan: hanya admin yang mengubah; suhu tinggi membuka peringatan dan menutup setelah turun', async () => {
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  const { user, req } = await registerUser(t);
+  await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] });
+  assert.equal((await req('GET', `/api/v1/coops/${coop.id}/rules`)).json().rules.tempMax, 32);
+  const rules = { tempMin: null, tempMax: 30, humMin: null, humMax: 85, offlineMin: 5, lightSchedule: [{ on: '05:00', off: '07:00' }] };
+  assert.equal((await req('PUT', `/api/v1/coops/${coop.id}/rules`, rules)).statusCode, 403);
+  assert.equal((await t.admin('PUT', `/api/v1/coops/${coop.id}/rules`, { ...rules, tempMin: 31 })).statusCode, 400);
+  assert.equal((await t.admin('PUT', `/api/v1/coops/${coop.id}/rules`, rules)).statusCode, 200);
+
+  await esp('POST', '/api/v1/device/telemetry', { temperature_c: 31.2, humidity_pct: 70 });
+  await esp('POST', '/api/v1/device/telemetry', { temperature_c: 31.8, humidity_pct: 70 });
+  let open = (await req('GET', `/api/v1/coops/${coop.id}/alerts?status=open`)).json().alerts;
+  assert.equal(open.length, 1);
+  assert.equal(open[0].kind, 'temp_high');
+  assert.equal(open[0].value, 31.8);
+  // masih di dalam histeresis (30 - 0,5): belum selesai
+  await esp('POST', '/api/v1/device/telemetry', { temperature_c: 29.8, humidity_pct: 70 });
+  assert.equal((await req('GET', `/api/v1/coops/${coop.id}/alerts?status=open`)).json().alerts.length, 1);
+  await esp('POST', '/api/v1/device/telemetry', { temperature_c: 29.2, humidity_pct: 70 });
+  open = (await req('GET', `/api/v1/coops/${coop.id}/alerts?status=open`)).json().alerts;
+  assert.equal(open.length, 0);
+  const admin = (await t.admin('GET', '/api/v1/admin/alerts')).json().alerts;
+  assert.equal(admin.length, 1);
+  assert.ok(admin[0].resolvedAt);
+  assert.equal(admin[0].coopName, 'Kandang Utama');
+});
+
+test('otomasi: perangkat diam melewati batas membuka peringatan offline; jadwal lampu mengirim perintah sekali', async () => {
+  const { automationTick, localClock, scheduledLight } = await import('../src/automation.js');
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  await t.admin('PUT', `/api/v1/coops/${coop.id}/rules`, { tempMin: null, tempMax: null, humMin: null, humMax: null, offlineMin: 5, lightSchedule: [{ on: '05:00', off: '07:00' }] });
+  await esp('POST', '/api/v1/device/telemetry', { temperature_c: 27 });
+  // 05:00 WIB = 22:00 UTC hari sebelumnya
+  const fiveAm = Date.parse('2026-12-05T22:00:10Z');
+  assert.deepEqual(localClock(fiveAm, 'Asia/Jakarta'), { date: '2026-12-06', time: '05:00' });
+  assert.equal(scheduledLight([{ on: '05:00', off: '07:00' }], '06:00'), null);
+  await automationTick(t.db, fiveAm, 'Asia/Jakarta');
+  await automationTick(t.db, fiveAm + 20_000, 'Asia/Jakarta');
+  const cmds = await t.db.prepare("SELECT payload, requested_by FROM commands WHERE coop_id = ? AND actuator = 'lighting'").all<{ payload: string; requested_by: string | null }>(coop.id);
+  assert.equal(cmds.length, 1);
+  assert.deepEqual(JSON.parse(cmds[0].payload), { on: true });
+  assert.equal(cmds[0].requested_by, null);
+  const alerts = (await t.admin('GET', `/api/v1/coops/${coop.id}/alerts?status=open`)).json().alerts;
+  assert.equal(alerts[0].kind, 'offline');
+  // telemetri berikutnya menutup peringatan offline
+  await esp('POST', '/api/v1/device/telemetry', { temperature_c: 27 });
+  assert.equal((await t.admin('GET', `/api/v1/coops/${coop.id}/alerts?status=open`)).json().alerts.length, 0);
+  const activity = (await t.admin('GET', `/api/v1/coops/${coop.id}/activity`)).json().items;
+  assert.equal(activity.find((i: { kind: string }) => i.kind === 'command').actor.id, null);
+});
+
+test('log admin: gabungan perintah dan perubahan, filter kategori/kandang/pengguna, halaman berikutnya', async () => {
+  const t = await setup();
+  const { coop, deviceId } = await coopWithDevice(t);
+  const other = (await t.admin('POST', '/api/v1/admin/coops', { name: 'Kandang B' })).json().coop;
+  const { user, req } = await registerUser(t);
+  await t.admin('PUT', `/api/v1/admin/users/${user.id}/coops`, { coopIds: [coop.id] });
+  assert.deepEqual((await t.admin('GET', '/api/v1/admin/users')).json().users.find((u: { id: string }) => u.id === user.id).coopIds, [coop.id]);
+  await req('POST', `/api/v1/coops/${coop.id}/actuators/lighting`, { on: true });
+  await req('PUT', `/api/v1/coops/${coop.id}/eggs/2026-12-01`, { eggCount: 9, version: null });
+  await t.admin('PUT', `/api/v1/coops/${other.id}/eggs/2026-12-01`, { eggCount: 4, version: null });
+
+  const all = (await t.admin('GET', '/api/v1/admin/logs')).json();
+  assert.ok(all.items.some((i: { category: string }) => i.category === 'alat'));
+  assert.ok(!all.items.some((i: { action: string; id: string }) => i.action === 'actuator_command' && i.id.startsWith('log-')));
+  const eggsA = (await t.admin('GET', `/api/v1/admin/logs?category=telur&coopId=${coop.id}`)).json().items;
+  assert.equal(eggsA.length, 1);
+  assert.equal(eggsA[0].actor.name, 'Rani');
+  assert.equal(eggsA[0].coop.name, 'Kandang Utama');
+  const byRani = (await t.admin('GET', `/api/v1/admin/logs?actorId=${user.id}`)).json().items;
+  assert.deepEqual(byRani.map((i: { category: string }) => i.category).sort(), ['alat', 'pengguna', 'telur']);
+  const page1 = (await t.admin('GET', '/api/v1/admin/logs?limit=2')).json();
+  assert.equal(page1.items.length, 2);
+  const page2 = (await t.admin('GET', `/api/v1/admin/logs?limit=2&before=${page1.nextBefore}`)).json();
+  assert.ok(page2.items.every((i: { at: string }) => Date.parse(i.at) < page1.nextBefore));
+
+  assert.equal((await t.admin('DELETE', `/api/v1/admin/devices/${deviceId}`)).statusCode, 200);
+  assert.equal((await t.admin('GET', '/api/v1/admin/devices')).json().devices.length, 0);
+  const deviceLog = (await t.admin('GET', '/api/v1/admin/logs?category=perangkat')).json().items;
+  assert.equal(deviceLog[0].action, 'delete_device');
+  assert.equal(deviceLog[0].target, 'ESP32-C3');
+  assert.equal((await req('GET', '/api/v1/admin/logs')).statusCode, 403);
+});
+
+test('telemetri bucket: rata-rata per selang', async () => {
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  await esp('POST', '/api/v1/device/telemetry', { temperature_c: 26, humidity_pct: 60 });
+  await esp('POST', '/api/v1/device/telemetry', { temperature_c: 28, humidity_pct: 70 });
+  const points = (await t.admin('GET', `/api/v1/coops/${coop.id}/telemetry?bucket=3600`)).json().points;
+  assert.equal(points.length, 1);
+  assert.equal(points[0].temperatureC, 27);
+  assert.equal(points[0].humidityPercent, 65);
 });
