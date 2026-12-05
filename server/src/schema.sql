@@ -105,3 +105,19 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at BIGINT NOT NULL,
   CONSTRAINT audit_log_actor_fk FOREIGN KEY (actor_id) REFERENCES users(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Catatan telur harian per kandang. version naik tiap simpan, untuk mendeteksi dua orang yang mengubah bersamaan.
+CREATE TABLE IF NOT EXISTS egg_logs (
+  coop_id CHAR(36) NOT NULL,
+  log_date CHAR(10) NOT NULL, -- YYYY-MM-DD menurut kalender pengguna
+  egg_count INT NOT NULL,
+  flock_count INT NOT NULL, -- jumlah ayam saat dicatat, untuk persentase produksi
+  note VARCHAR(200) NOT NULL DEFAULT '',
+  version INT NOT NULL DEFAULT 1,
+  updated_by CHAR(36) NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (coop_id, log_date),
+  CONSTRAINT egg_logs_coop_fk FOREIGN KEY (coop_id) REFERENCES coops(id) ON DELETE CASCADE,
+  CONSTRAINT egg_logs_user_fk FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT egg_logs_count_chk CHECK (egg_count >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
