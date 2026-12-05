@@ -28,7 +28,7 @@
 #include <time.h>
 #include "secrets.h"
 
-#define FW_VERSION "1.1.1"
+#define FW_VERSION "1.1.2"
 #define HOSTNAME   "smartpoultry"   // http://smartpoultry.local
 
 // ---------- pin ----------
@@ -656,11 +656,14 @@ void serialCommand(char c) {
 
 // =====================================================================
 void setup() {
-  // Relay OFF sebelum OUTPUT agar tidak klik saat boot
-  digitalWrite(PIN_LAMP, RELAY_OFF);
-  digitalWrite(PIN_PUMP, RELAY_OFF);
+  // Arduino-ESP32 3.x mengabaikan digitalWrite sebelum pinMode, dan pinMode(OUTPUT) mulai di LOW
+  // (= relay aktif-LOW MENYALA). Akibatnya dulu lampu/pompa menyala sejak boot padahal status
+  // terlapor mati. Jadi: jadikan OUTPUT dulu, langsung paksa OFF lewat setLamp/setPump supaya
+  // pin dan status yang dilaporkan ke server selalu sama.
   pinMode(PIN_LAMP, OUTPUT);
   pinMode(PIN_PUMP, OUTPUT);
+  setLamp(false);
+  setPump(false);
 
   Serial.begin(115200);
   Serial1.begin(9600, SERIAL_8N1, DF_RX, DF_TX);
@@ -676,6 +679,9 @@ void setup() {
   loadSchedule("schLamp", st.lampSch);
   loadSchedule("schMusic", st.musicSch);
 
+  // DFPlayer punya daya sendiri dan tidak ikut reset saat ESP32 restart: hentikan lagu yang mungkin
+  // masih berputar supaya sesuai status musik = mati.
+  dfSend(0x16);
   dfApplyVolume();
   dfSend(0x48);  // minta jumlah file, sekaligus cek DFPlayer hidup
   readSensor();

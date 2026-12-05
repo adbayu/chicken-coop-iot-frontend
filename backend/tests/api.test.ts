@@ -104,7 +104,7 @@ test('ESP: key salah 401; telemetri masuk ke dashboard', async () => {
   assert.equal(dash.telemetry.feedLevelPercent, undefined);
   assert.equal(dash.actuators.lighting.on, true);
   assert.equal(dash.actuators.waterPump.on, false);
-  assert.deepEqual({ ...dash.actuators.music, reportedAt: null }, { on: true, volume: 45, track: 1, reportedAt: null });
+  assert.deepEqual({ ...dash.actuators.music, reportedAt: null }, { on: true, volume: 45, track: 1, reportedAt: null, busy: false });
   assert.equal((await esp('POST', '/api/v1/device/telemetry', { humidity_pct: 150 })).statusCode, 400);
   const series = (await t.admin('GET', `/api/v1/coops/${coop.id}/telemetry`)).json();
   assert.equal(series.points.length, 1);
@@ -170,7 +170,7 @@ test('ack sukses langsung memperbarui status aktuator; ack gagal tidak', async (
   assert.equal((await dash()).lighting.on, true);
   // volume baru, lagu tetap dari laporan terakhir
   await command('music', { on: true, volume: 70 }, true);
-  assert.deepEqual({ ...(await dash()).music, reportedAt: null }, { on: true, volume: 70, track: 2, reportedAt: null });
+  assert.deepEqual({ ...(await dash()).music, reportedAt: null }, { on: true, volume: 70, track: 2, reportedAt: null, busy: false });
   // aktuator yang belum pernah dilaporkan
   await command('water_pump', { on: true }, true);
   assert.equal((await dash()).waterPump.on, true);
@@ -237,4 +237,100 @@ test('logout menghapus sesi', async () => {
   const { req } = await registerUser(t);
   assert.equal((await req('POST', '/api/v1/auth/logout')).statusCode, 200);
   assert.equal((await req('GET', '/api/v1/auth/me')).statusCode, 401);
+});
+
+test('dua orang: perintah kedua untuk alat yang sama ditolak sampai yang pertama selesai', async () => {
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  const { user, req } = await registerUser(t);
+  await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] });
+
+  const [a, b] = await Promise.all([
+    req('POST', `/api/v1/coops/${coop.id}/actuators/lighting`, { on: true }),
+    t.admin('POST', `/api/v1/coops/${coop.id}/actuators/lighting`, { on: false }),
+  ]);
+  assert.deepEqual([a.statusCode, b.statusCode].sort(), [202, 409]);
+  const rejected = a.statusCode === 409 ? a : b;
+  assert.equal(rejected.json().error.code, 'command_busy');
+  assert.equal((await t.admin('GET', `/api/v1/coops/${coop.id}/dashboard`)).json().actuators.lighting.busy, true);
+  // alat lain tetap bisa
+  assert.equal((await req('POST', `/api/v1/coops/${coop.id}/actuators/water_pump`, { on: true })).statusCode, 202);
+
+  const accepted = a.statusCode === 202 ? a : b;
+  await esp('POST', '/api/v1/device/telemetry', {});
+  await esp('POST', `/api/v1/device/commands/${accepted.json().command.id}/ack`, { ok: true });
+  assert.equal((await t.admin('GET', `/api/v1/coops/${coop.id}/dashboard`)).json().actuators.lighting.busy, false);
+  assert.equal((await req('POST', `/api/v1/coops/${coop.id}/actuators/lighting`, { on: false })).statusCode, 202);
+});
+
+test('catatan telur: pengguna kandang bisa simpan, ubah, hapus; simpanan bersamaan tidak saling menimpa', async () => {
+  const t = await setup();
+  const { coop } = await coopWithDevice(t);
+  const { user, req } = await registerUser(t);
+  const outsider = await registerUser(t, 'luar@kandang.test');
+  await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] });
+  const url = `/api/v1/coops/${coop.id}/eggs/2026-12-01`;
+
+  assert.equal((await outsider.req('PUT', url, { eggCount: 5, version: null })).statusCode, 404);
+  assert.equal((await req('PUT', `/api/v1/coops/${coop.id}/eggs/2026-02-31`, { eggCount: 5, version: null })).statusCode, 400);
+  assert.equal((await req('PUT', `/api/v1/coops/${coop.id}/eggs/2999-01-01`, { eggCount: 5, version: null })).statusCode, 400);
+  assert.equal((await req('PUT', url, { eggCount: -1, version: null })).statusCode, 400);
+
+  const first = await req('PUT', url, { eggCount: 9, note: ' pagi ', version: null });
+  assert.equal(first.statusCode, 200);
+  assert.deepEqual({ ...first.json().log, updatedAt: null }, { date: '2026-12-01', eggCount: 9, flockCount: 12, note: 'pagi', version: 1, updatedAt: null, updatedBy: 'Rani' });
+
+  // dua orang membuka versi 1 lalu menyimpan: yang kedua ditolak
+  const [x, y] = await Promise.all([req('PUT', url, { eggCount: 10, version: 1 }), t.admin('PUT', url, { eggCount: 11, version: 1 })]);
+  assert.deepEqual([x.statusCode, y.statusCode].sort(), [200, 409]);
+  assert.equal((x.statusCode === 409 ? x : y).json().error.code, 'conflict');
+  // catatan baru untuk tanggal yang sudah ada juga ditolak
+  assert.equal((await t.admin('PUT', url, { eggCount: 3, version: null })).statusCode, 409);
+
+  const list = (await req('GET', `/api/v1/coops/${coop.id}/eggs?from=2026-11-01&to=2026-12-31`)).json().logs;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].version, 2);
+  assert.equal((await req('DELETE', `${url}?version=1`)).statusCode, 409);
+  assert.equal((await req('DELETE', `${url}?version=2`)).statusCode, 200);
+  assert.equal((await req('GET', `/api/v1/coops/${coop.id}/eggs?from=2026-11-01&to=2026-12-31`)).json().logs.length, 0);
+});
+
+test('jumlah ayam: pengguna kandang bisa ubah; perubahan bersamaan ditolak', async () => {
+  const t = await setup();
+  const { coop } = await coopWithDevice(t);
+  const { user, req } = await registerUser(t);
+  await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] });
+  const url = `/api/v1/coops/${coop.id}/flock`;
+
+  assert.equal((await req('PATCH', url, { flockCount: 20, expected: 12 })).statusCode, 200);
+  assert.equal((await req('GET', `/api/v1/coops/${coop.id}/dashboard`)).json().coop.flockCount, 20);
+  const stale = await t.admin('PATCH', url, { flockCount: 15, expected: 12 });
+  assert.equal(stale.statusCode, 409);
+  assert.match(stale.json().error.message, /20 ekor/);
+  // catatan telur baru memakai jumlah ayam terbaru
+  assert.equal((await req('PUT', `/api/v1/coops/${coop.id}/eggs/2026-12-02`, { eggCount: 15, version: null })).json().log.flockCount, 20);
+});
+
+test('log aktivitas: anggota kandang melihat siapa menyalakan/mematikan alat dan hasilnya', async () => {
+  const t = await setup();
+  const { coop, esp } = await coopWithDevice(t);
+  const { user, req } = await registerUser(t);
+  const outsider = await registerUser(t, 'luar@kandang.test');
+  await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] });
+
+  const { id } = (await req('POST', `/api/v1/coops/${coop.id}/actuators/lighting`, { on: true })).json().command;
+  await esp('POST', '/api/v1/device/telemetry', {});
+  await esp('POST', `/api/v1/device/commands/${id}/ack`, { ok: true });
+  await t.admin('POST', `/api/v1/coops/${coop.id}/actuators/water_pump`, { on: false });
+  await req('PUT', `/api/v1/coops/${coop.id}/eggs/2026-12-01`, { eggCount: 9, version: null });
+  await req('PATCH', `/api/v1/coops/${coop.id}/flock`, { flockCount: 15, expected: 12 });
+
+  assert.equal((await outsider.req('GET', `/api/v1/coops/${coop.id}/activity`)).statusCode, 404);
+  const items = (await req('GET', `/api/v1/coops/${coop.id}/activity`)).json().items;
+  assert.deepEqual(items.map((i: { kind: string }) => i.kind), ['flock', 'egg', 'command', 'command']);
+  const [flock, egg, pump, lamp] = items;
+  assert.deepEqual([flock.actor.name, flock.detail], ['Rani', { from: 12, to: 15 }]);
+  assert.deepEqual([egg.actor.name, egg.detail], ['Rani', { date: '2026-12-01', eggCount: 9 }]);
+  assert.deepEqual([pump.actor.name, pump.actuator, pump.payload, pump.status], ['Admin', 'water_pump', { on: false }, 'pending']);
+  assert.deepEqual([lamp.actor.name, lamp.actuator, lamp.payload, lamp.status], ['Rani', 'lighting', { on: true }, 'done']);
 });
