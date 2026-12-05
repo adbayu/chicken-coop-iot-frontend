@@ -36,7 +36,7 @@ Relay aktif LOW. Saat boot, semua relay ditulis OFF sebelum pin dijadikan OUTPUT
 
 ## Konfigurasi dan upload firmware
 
-1. Salin [`secrets.example.h`](../firmware/smart_poultry/secrets.example.h) menjadi `secrets.h` di folder sketch. Isi `WIFI_SSID`, `WIFI_PASS`, dan kata sandi hotspot `AP_PASS` yang unik dengan minimal 8 karakter.
+1. Salin [`secrets.example.h`](../firmware/smart_poultry/secrets.example.h) menjadi `secrets.h` di folder sketch. Isi `WIFI_SSID`, `WIFI_PASS`, dan kata sandi hotspot `AP_PASS` yang unik dengan minimal 8 karakter. Bila perlu, isi juga `WIFI_SSID_2` dan `WIFI_PASS_2` untuk WiFi kedua, misalnya WiFi pengembangan di rumah.
 2. Atur `SERVER_URL` ke alamat server tanpa garis miring di akhir atau path `/api/v1`. Gunakan API key dari panel untuk `DEVICE_API_KEY`. Untuk HTTPS, isi `SERVER_CA` dengan sertifikat root CA dalam format PEM yang memvalidasi sertifikat domain. Simpan `secrets.h` di laptop. File ini dikecualikan dari Git.
 3. Buka `smart_poultry.ino` di Arduino IDE. Pilih **ESP32C3 Dev Module**, **USB CDC On Boot: Enabled**, dan **Partition Scheme: Huge APP**. Sketch memakai library bawaan core ESP32. Compile, lalu upload ke board.
 4. Untuk DFPlayer, format microSD sebagai FAT32. Simpan empat berkas MP3 di `/mp3/0001.mp3` sampai `/mp3/0004.mp3`.
@@ -50,13 +50,13 @@ Relay aktif LOW. Saat boot, semua relay ditulis OFF sebelum pin dijadikan OUTPUT
 
 ## WiFi dan hotspot setup
 
-1. Saat boot, ESP mencoba WiFi tersimpan. Jika belum ada, ESP memakai `WIFI_SSID` dan `WIFI_PASS` dari `secrets.h`.
+1. Saat boot, ESP memindai WiFi di sekitar dan memilih yang terdengar dengan urutan prioritas: WiFi yang disimpan lewat hotspot setup, lalu `WIFI_SSID`, lalu `WIFI_SSID_2`. Jadi ESP yang sama bisa dipakai di rumah (WiFi pengembangan) dan di kandang (WiFi utama) tanpa upload ulang. Bila tidak ada yang terdengar, ESP mencoba semuanya bergiliran.
 2. **Gagal tersambung 30 detik** saat boot: ESP menyalakan hotspot `AP_SSID` (default `SmartPoultry-Setup`) dengan password `AP_PASS`.
 3. **WiFi putus lebih dari 2 menit** saat berjalan: hotspot juga menyala.
 4. Selama hotspot aktif:
    - Buka `http://192.168.4.1` dari HP yang tersambung ke hotspot. Halaman setup biasanya muncul otomatis (captive portal).
    - Pilih jaringan atau ketik SSID, isi password, lalu simpan. ESP menyimpan pilihan itu dan restart.
-   - ESP tetap mencoba menyambung ulang ke WiFi lama setiap 30 detik. Kalau berhasil, hotspot mati sendiri.
+   - ESP tetap mencoba menyambung ulang setiap 30 detik, bergiliran ke semua WiFi yang dikenal. Kalau berhasil, hotspot mati sendiri.
 5. Lampu, pompa, musik, sensor, dan jadwal tetap berjalan walaupun WiFi putus.
 6. `POST /api/wifi/reset` menghapus WiFi tersimpan, mengembalikan ESP ke WiFi default dari `secrets.h`, lalu restart.
 

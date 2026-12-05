@@ -6,6 +6,11 @@
 #define WIFI_SSID "isi-ssid"
 #define WIFI_PASS "isi-password"
 
+// WiFi kedua (opsional), mis. WiFi pengembangan. ESP memilih WiFi yang terdengar;
+// bila keduanya terdengar, WiFi utama didahulukan. Hapus dua baris ini bila tidak dipakai.
+#define WIFI_SSID_2 ""
+#define WIFI_PASS_2 ""
+
 // Hotspot setup yang muncul jika WiFi lama tidak tersambung
 #define AP_SSID "SmartPoultry-Setup"
 #define AP_PASS "isi-minimal-8-karakter"

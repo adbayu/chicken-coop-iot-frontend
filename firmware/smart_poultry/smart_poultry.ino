@@ -28,7 +28,7 @@
 #include <time.h>
 #include "secrets.h"
 
-#define FW_VERSION "1.1.2"
+#define FW_VERSION "1.1.3"
 #define HOSTNAME   "smartpoultry"   // http://smartpoultry.local
 
 // ---------- pin ----------
@@ -55,6 +55,8 @@ const uint8_t  TRACK_COUNT             = 4;       // /mp3/0001.mp3 .. 0004.mp3
 // ESP32-C3 SuperMini: antena kecil, daya TX penuh membuat auth WiFi gagal (AUTH_EXPIRE)
 const wifi_power_t WIFI_TX_POWER       = WIFI_POWER_8_5dBm;
 const long     TZ_OFFSET_S             = 7 * 3600; // WIB
+
+struct WifiCred { String ssid, pass; };
 
 WebServer server(80);
 DNSServer dns;
@@ -86,6 +88,7 @@ struct {
   bool portal = false;
   uint32_t wifiLostSince = 0;
   uint32_t lastWifiRetry = 0;
+  uint32_t wifiTurn = 0;         // giliran kandidat WiFi saat tidak ada yang terdengar
 } st;
 
 // =====================================================================
@@ -257,8 +260,43 @@ void loadSchedule(const char* key, Schedule& s) {
 // =====================================================================
 // WiFi + hotspot setup
 // =====================================================================
+// WiFi kedua (opsional), mis. WiFi pengembangan di rumah selain WiFi kandang.
+#ifndef WIFI_SSID_2
+#define WIFI_SSID_2 ""
+#define WIFI_PASS_2 ""
+#endif
+
 String savedSsid() { return prefs.getString("ssid", WIFI_SSID); }
-String savedPass() { return prefs.getString("pass", WIFI_PASS); }
+
+// Urutan prioritas: WiFi dari hotspot setup (bila ada), WiFi utama, WiFi kedua.
+int wifiCandidates(WifiCred* out) {
+  int n = 0;
+  if (prefs.isKey("ssid")) out[n++] = {prefs.getString("ssid"), prefs.getString("pass")};
+  out[n++] = {WIFI_SSID, WIFI_PASS};
+  if (strlen(WIFI_SSID_2)) out[n++] = {WIFI_SSID_2, WIFI_PASS_2};
+  return n;
+}
+
+// Pilih WiFi tersimpan yang terdengar sekarang, sesuai prioritas. Bila tidak ada yang terdengar,
+// bergiliran mencoba kandidat ke-turn supaya WiFi yang tersembunyi (hidden SSID) tetap dicoba.
+WifiCred pickWifi(uint32_t turn) {
+  WifiCred c[3];
+  int n = wifiCandidates(c);
+  int found = WiFi.scanNetworks();
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < found; j++)
+      if (WiFi.SSID(j) == c[i].ssid) { WiFi.scanDelete(); return c[i]; }
+  WiFi.scanDelete();
+  return c[turn % n];
+}
+
+void wifiConnect(uint32_t turn) {
+  WiFi.disconnect();  // hentikan percobaan sebelumnya; scan gagal selama STA masih menyambung
+  WifiCred w = pickWifi(turn);
+  WiFi.begin(w.ssid.c_str(), w.pass.c_str());
+  WiFi.setTxPower(WIFI_TX_POWER);
+  Serial.printf("[wifi] menyambung ke %s ...\n", w.ssid.c_str());
+}
 
 void startPortal() {
   if (st.portal) return;
@@ -291,9 +329,7 @@ void onWifiConnected() {
 void wifiBegin() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(HOSTNAME);
-  WiFi.begin(savedSsid().c_str(), savedPass().c_str());
-  WiFi.setTxPower(WIFI_TX_POWER);
-  Serial.printf("[wifi] menyambung ke %s ...\n", savedSsid().c_str());
+  wifiConnect(0);
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < WIFI_CONNECT_TIMEOUT_MS) delay(250);
   if (WiFi.status() == WL_CONNECTED) onWifiConnected();
@@ -311,8 +347,7 @@ void wifiLoop() {
   if (!st.portal && millis() - st.wifiLostSince > WIFI_LOST_TIMEOUT_MS) startPortal();
   if (st.portal && millis() - st.lastWifiRetry > WIFI_RETRY_MS) {
     st.lastWifiRetry = millis();
-    WiFi.begin(savedSsid().c_str(), savedPass().c_str());
-    WiFi.setTxPower(WIFI_TX_POWER);
+    wifiConnect(++st.wifiTurn);
   }
 }
 
