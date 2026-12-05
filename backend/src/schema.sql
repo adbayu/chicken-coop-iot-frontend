@@ -121,3 +121,52 @@ CREATE TABLE IF NOT EXISTS egg_logs (
   CONSTRAINT egg_logs_user_fk FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT egg_logs_count_chk CHECK (egg_count >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Mutasi populasi: ayam mati, afkir (dikeluarkan), atau tambahan. flock_after = jumlah ayam sesudah mutasi.
+CREATE TABLE IF NOT EXISTS flock_events (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  coop_id CHAR(36) NOT NULL,
+  event_date CHAR(10) NOT NULL,
+  kind VARCHAR(16) NOT NULL,
+  count INT NOT NULL,
+  flock_after INT NOT NULL,
+  note VARCHAR(200) NOT NULL DEFAULT '',
+  created_by CHAR(36) NULL,
+  created_at BIGINT NOT NULL,
+  INDEX flock_events_coop_date (coop_id, event_date),
+  CONSTRAINT flock_events_coop_fk FOREIGN KEY (coop_id) REFERENCES coops(id) ON DELETE CASCADE,
+  CONSTRAINT flock_events_user_fk FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT flock_events_kind_chk CHECK (kind IN ('mati', 'afkir', 'tambah')),
+  CONSTRAINT flock_events_count_chk CHECK (count > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Ambang peringatan dan jadwal lampu per kandang. Kolom NULL = tidak dipakai.
+CREATE TABLE IF NOT EXISTS coop_rules (
+  coop_id CHAR(36) NOT NULL PRIMARY KEY,
+  temp_min DOUBLE NULL,
+  temp_max DOUBLE NULL,
+  hum_min DOUBLE NULL,
+  hum_max DOUBLE NULL,
+  offline_min INT NULL,
+  light_schedule TEXT NOT NULL, -- JSON [{"on":"05:00","off":"07:00"}]
+  light_last VARCHAR(16) NULL, -- 'YYYY-MM-DD HH:MM' jadwal terakhir yang dijalankan, agar tidak dobel
+  updated_by CHAR(36) NULL,
+  updated_at BIGINT NOT NULL,
+  CONSTRAINT coop_rules_coop_fk FOREIGN KEY (coop_id) REFERENCES coops(id) ON DELETE CASCADE,
+  CONSTRAINT coop_rules_user_fk FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Peringatan otomatis. resolved_at NULL = masih aktif; satu peringatan aktif per jenis per kandang.
+CREATE TABLE IF NOT EXISTS alerts (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  coop_id CHAR(36) NOT NULL,
+  kind VARCHAR(16) NOT NULL,
+  value DOUBLE NULL,
+  threshold DOUBLE NULL,
+  started_at BIGINT NOT NULL,
+  resolved_at BIGINT NULL,
+  INDEX alerts_coop_open (coop_id, resolved_at),
+  INDEX alerts_started (started_at),
+  CONSTRAINT alerts_coop_fk FOREIGN KEY (coop_id) REFERENCES coops(id) ON DELETE CASCADE,
+  CONSTRAINT alerts_kind_chk CHECK (kind IN ('temp_high', 'temp_low', 'hum_high', 'hum_low', 'offline'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

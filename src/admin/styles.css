@@ -3029,3 +3029,89 @@ a { color: inherit; text-decoration: none; }
 }
 
 .auth-message { min-height: 16px; color: var(--ds-bad-fg); font-size: 11px; }
+
+/* ---------- audit admin: filter, log, produksi, aturan, tabel kartu ---------- */
+
+.filter-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-bottom: 12px; }
+.filter-bar .field-filter { min-width: 130px; }
+.filter-bar .field-filter input,
+.filter-bar .field-filter select {
+  height: 32px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  color: var(--ink); background: var(--surface-solid); font: inherit; font-size: 11px;
+}
+.filter-bar .filter-action { margin-left: auto; height: 32px; }
+.stack > .filter-bar { margin-bottom: 0; }
+
+.load-more { display: flex; justify-content: center; margin-top: 12px; }
+.load-hint { margin-top: 10px; text-align: center; }
+.text-bad { color: var(--bad-fg); font-weight: 650; }
+.tl-copy strong { font-weight: 620; }
+
+.nav-badge {
+  display: inline-grid; place-items: center; min-width: 17px; height: 17px; margin-left: auto; padding: 0 5px;
+  border-radius: 99px; color: #fff; background: var(--bad-dot); font-size: 9.5px; font-weight: 750; line-height: 1;
+}
+.bb-item, .more-item { position: relative; }
+.bb-item .nav-badge { position: absolute; top: 4px; left: calc(50% + 6px); margin: 0; }
+
+.coop-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 10px 0 8px; }
+.coop-facts div { display: grid; gap: 1px; min-width: 0; }
+.coop-facts dt { color: var(--muted); font-size: 9px; }
+.coop-facts dd { margin: 0; color: var(--ink); font-size: 13px; font-weight: 700; letter-spacing: -.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.chart-axis { display: flex; justify-content: space-between; margin-top: 4px; color: var(--muted); font-size: 9px; }
+
+.check-group { border: 0; padding: 0; margin: 0; }
+.check-group legend { margin-bottom: 5px; }
+.check-list {
+  display: grid; gap: 2px; max-height: 260px; overflow-y: auto; padding: 4px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2);
+}
+.check-row { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: var(--r-sm); cursor: pointer; }
+.check-row:hover { background: var(--surface-3); }
+.check-row[hidden] { display: none; }
+.check-row input { width: 16px; height: 16px; accent-color: var(--violet); flex: 0 0 auto; }
+.check-row span { display: grid; min-width: 0; color: var(--ink); font-size: 11px; font-weight: 620; }
+.check-row small { color: var(--muted); font-size: 9.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-search { max-width: none; margin-bottom: 8px; }
+.modal-search input { width: 100%; }
+.modal .hint { margin-bottom: 8px; }
+
+.schedule-list { display: grid; gap: 8px; justify-items: start; }
+.schedule-row { display: grid; grid-template-columns: repeat(2, minmax(0, 140px)) auto; align-items: end; gap: 8px; }
+.schedule-row input { height: 32px; }
+.rules-save { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+
+/* tombol di kepala kartu tidak boleh melar mengikuti tinggi kartu */
+.card-head > .btn, .card-head > .cell-actions, .card-head > .segmented, .card-head > .card-link { flex: 0 0 auto; align-self: flex-start; }
+
+@media (max-width: 640px) {
+  .filter-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+  .filter-bar .field-filter { min-width: 0; }
+  .filter-bar .field-filter input, .filter-bar .field-filter select { width: 100%; height: 30px; font-size: 10.5px; }
+  .filter-bar .filter-action { grid-column: 1 / -1; margin-left: 0; width: 100%; }
+  .card-head > .btn { width: 100%; }
+  /* .search punya flex-basis 200px; di toolbar kolom itu jadi TINGGI 200px (celah kosong besar) */
+  .toolbar .search { flex: 0 0 auto; }
+
+  /* tabel jadi tumpukan kartu: tiap sel berlabel, tombol aksi tidak terpotong di kanan */
+  .tbl-wrap:has(.tbl-cards) { overflow: visible; border: 0; background: transparent; }
+  .tbl.tbl-cards { min-width: 0; }
+  .tbl-cards thead { display: none; }
+  .tbl-cards, .tbl-cards tbody, .tbl-cards tr, .tbl-cards td { display: block; width: 100%; }
+  .tbl-cards tbody { display: grid; gap: 8px; }
+  .tbl-cards tr { padding: 10px 11px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); }
+  .tbl-cards tbody tr:hover td { background: transparent; }
+  .tbl-cards tbody td { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; border: 0; white-space: normal; text-align: right; }
+  .tbl-cards tbody td::before { content: attr(data-label); flex: 0 0 auto; color: var(--muted); font-size: 9px; font-weight: 650; text-align: left; }
+  .tbl-cards tbody td:first-child { display: block; padding-bottom: 6px; text-align: left; }
+  .tbl-cards tbody td:first-child::before { content: none; }
+  .tbl-cards tbody td.is-right { padding-top: 8px; margin-top: 4px; border-top: 1px dashed var(--line); }
+  .tbl-cards tbody td.is-right::before { content: none; }
+  .tbl-cards .cell-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 6px; width: 100%; }
+  .tbl-cards .cell-actions .btn--sm { height: 28px; padding: 0 10px; font-size: 10px; }
+
+  .schedule-row { grid-template-columns: 1fr 1fr auto; width: 100%; }
+  .rules-save { flex-direction: column; align-items: stretch; }
+  .rules-save .btn { width: 100%; }
+}

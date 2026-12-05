@@ -1,6 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { api, MUSIC_TRACKS, type Actuator, type AuditEntry, type User } from '../../api.ts';
-import { chartPoints, filterUsers, summarize, type ThemeChoice } from '../../admin/state.ts';
+import { api, MUSIC_TRACKS, type Actuator, type User } from '../../api.ts';
+import { filterUsers, summarize, type ThemeChoice } from '../../admin/state.ts';
+import { layingRate, percent } from '../../egg-report.ts';
+import { AlertList, CardTable } from './ops.tsx';
+import { Link } from 'react-router-dom';
 import type { AdminData } from './AdminApp.tsx';
 import type { Modal } from './Modal.tsx';
 import { Card, CardHead, Empty, ErrorBox, Field, Icon } from './ui.tsx';
@@ -20,11 +23,6 @@ function Action({ label, onClick, tone = '', busy = false }: { label: ReactNode;
   return <button className={`btn btn--sm ${tone}`} type="button" onClick={onClick} disabled={busy} aria-busy={busy || undefined}>{label}</button>;
 }
 
-function Table({ headings, rows, emptyTitle }: { headings: string[]; rows: ReactNode[]; emptyTitle: string }) {
-  if (!rows.length) return <Empty title={emptyTitle} detail="Data akan muncul di sini." />;
-  return <div className="tbl-wrap"><table className="tbl"><thead><tr>{headings.map((h) => <th key={h}>{h}</th>)}</tr></thead><tbody>{rows}</tbody></table></div>;
-}
-
 function CoopPicker({ data, coopId, pickCoop }: { data: AdminData; coopId: string; pickCoop: (id: string) => void }) {
   return <label className="field field-filter"><span className="label">Kandang</span><select id="coop-picker" value={coopId} onChange={(e) => pickCoop(e.target.value)}>{data.coops.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>;
 }
@@ -34,22 +32,32 @@ function Kpi({ label, value, note, icon }: { label: string; value: ReactNode; no
 }
 
 export function DashboardPage({ data }: { data: AdminData }) {
-  const { users, coops, devices, dashboards } = data;
+  const { users, coops, devices, dashboards, alerts, eggsToday } = data;
   const s = summarize(users, devices);
+  const eggs = eggsToday.reduce((sum, l) => sum + l.eggCount, 0);
+  const openAlerts = alerts.filter((a) => !a.resolvedAt);
   return <div className="stack">
     <div className="kpi-grid">
-      <Kpi label="Total kandang" value={coops.length} note={`${coops.filter((c) => c.status === 'aktif').length} aktif`} icon="coop" />
+      <Kpi label="Telur hari ini" value={eggs} note={`${eggsToday.length}/${coops.length} kandang sudah mencatat`} icon="egg" />
+      <Kpi label="Peringatan aktif" value={openAlerts.length} note={openAlerts.length ? 'Lihat menu Notifikasi' : 'Semua kandang aman'} icon="bell" />
       <Kpi label="Perangkat online" value={<>{s.onlineDevices}<small>/{s.totalDevices}</small></>} note="Lapor dalam 60 detik" icon="chip" />
-      <Kpi label="Pengguna aktif" value={<>{s.activeUsers}<small>/{s.totalUsers}</small></>} note="Termasuk admin" icon="users" />
+      <Kpi label="Pengguna aktif" value={<>{s.activeUsers}<small>/{s.totalUsers}</small></>} note={`${coops.filter((c) => c.status === 'aktif').length} kandang aktif`} icon="users" />
     </div>
+    {openAlerts.length > 0 && <Card><CardHead title="Perlu perhatian" detail="Peringatan yang sedang berlangsung." extra={<Link className="card-link" to="/admin/notifications">Semua<Icon name="arrow" /></Link>} /><AlertList alerts={openAlerts.slice(0, 4)} /></Card>}
     <Card>
-      <CardHead title="Kondisi kandang" detail="Pembacaan terbaru tiap kandang." />
+      <CardHead title="Kondisi kandang" detail="Pembacaan terbaru dan telur hari ini." />
       {coops.length ? <div className="coop-grid">{coops.map((c) => {
         const d = dashboards.get(c.id);
         const t = d?.telemetry;
-        return <article className="coop" key={c.id}><div className="coop-top"><div><h3>{c.name}</h3><p>{c.location}</p></div><Chip ok={Boolean(d?.connection.online)} yes="Online" no="Offline" /></div>
-          <div className="coop-stats"><div className="coop-stat"><b>{t?.temperatureC?.toFixed(1) ?? '—'}</b><span>°C</span></div><div className="coop-stat"><b>{t?.humidityPercent?.toFixed(1) ?? '—'}</b><span>% RH</span></div><div className="coop-stat"><b>{c.flockCount}</b><span>ekor</span></div></div>
-          <p className="cell-sub">Data terakhir: {when(t?.recordedAt ?? null)}</p></article>;
+        const egg = eggsToday.find((l) => l.coopId === c.id);
+        return <article className="coop" key={c.id}><div className="coop-top"><div><h3>{c.name}</h3><p>{c.location || '—'}</p></div><Chip ok={Boolean(d?.connection.online)} yes="Online" no="Offline" /></div>
+          <dl className="coop-facts">
+            <div><dt>Suhu</dt><dd>{t?.temperatureC != null ? `${t.temperatureC.toFixed(1)}°C` : '—'}</dd></div>
+            <div><dt>Kelembapan</dt><dd>{t?.humidityPercent != null ? `${t.humidityPercent.toFixed(0)}%` : '—'}</dd></div>
+            <div><dt>Ayam</dt><dd>{c.flockCount.toLocaleString('id-ID')}</dd></div>
+            <div><dt>Telur hari ini</dt><dd>{egg ? `${egg.eggCount} · ${percent(layingRate(egg))}` : 'belum dicatat'}</dd></div>
+          </dl>
+          <p className="cell-sub">Data sensor terakhir: {when(t?.recordedAt ?? null)}</p></article>;
       })}</div> : <Empty title="Belum ada kandang" detail="Tambahkan di menu Kandang." icon="coop" />}
     </Card>
   </div>;
@@ -57,60 +65,54 @@ export function DashboardPage({ data }: { data: AdminData }) {
 
 interface CoopProps { data: AdminData; coopId: string; pickCoop: (id: string) => void; pending: ReadonlySet<string> }
 
-export function History({ data, coopId, pickCoop }: CoopProps) {
-  if (!data.coops.length) return <Card><Empty title="Belum ada kandang" detail="Tambahkan di menu Kandang." icon="coop" /></Card>;
-  const chart = (title: string, key: 'temperatureC' | 'humidityPercent', unit: string, color: string) => {
-    const values = data.history.map((p) => p[key]).filter((v): v is number => v != null);
-    return <Card>
-      <CardHead title={title} detail={values.length ? `Min ${Math.min(...values).toFixed(1)}${unit} · maks ${Math.max(...values).toFixed(1)}${unit} · ${values.length} pembacaan` : ''} />
-      {values.length
-        ? <div className="chart-wrap"><svg className="chart" viewBox="0 0 640 160" role="img" aria-label={`Grafik ${title}`}><polyline points={chartPoints(data.history, key)} fill="none" stroke={color} strokeWidth="2" /></svg></div>
-        : <Empty title="Belum ada pembacaan" detail="Sensor belum mengirim data dalam 24 jam terakhir." />}
-    </Card>;
-  };
-  return <div className="stack"><CoopPicker data={data} coopId={coopId} pickCoop={pickCoop} />{chart('Suhu', 'temperatureC', '°C', 'var(--orange)')}{chart('Kelembapan', 'humidityPercent', '%', 'var(--mint)')}</div>;
-}
-
 export function Users({ data, meId, pending, open, toggle }: {
   data: AdminData; meId: string; pending: ReadonlySet<string>; open: (modal: Modal) => void; toggle: (user: User) => void;
 }) {
   const [search, setSearch] = useState('');
   const [role, setRole] = useState('all');
   const filtered = filterUsers(data.users, search, role);
-  const rows = filtered.map((u) => <tr key={u.id}>
-    <td><div className="cell-id"><span className="cell-id-copy"><span className="cell-strong">{u.name}</span><span className="cell-sub">{u.email}</span></span></div></td>
-    <td><span className={`tag tag--${u.role === 'admin' ? 'admin' : 'user'}`}>{u.role}</span></td>
-    <td>{u.role === 'admin' ? 'Semua kandang' : u.coopIds.map((id) => coopName(data, id)).join(', ') || 'Tanpa kandang'}</td>
-    <td><Chip ok={u.active} yes="Aktif" no="Nonaktif" /></td><td><span className="cell-sub">{when(u.lastActiveAt)}</span></td>
-    <td className="is-right"><div className="cell-actions"><Action label="Ubah" onClick={() => open({ type: 'user', id: u.id })} />{u.id !== meId && <Action label={u.active ? 'Nonaktifkan' : 'Aktifkan'} tone={u.active ? 'btn--danger' : 'btn--ok'} busy={pending.has(`toggle-user:${u.id}`)} onClick={() => toggle(u)} />}</div></td>
-  </tr>);
+  const rows = filtered.map((u) => ({ key: u.id, cells: [
+    <div className="cell-id"><span className="cell-id-copy"><span className="cell-strong">{u.name}</span><span className="cell-sub">{u.email}</span></span></div>,
+    <span className={`tag tag--${u.role === 'admin' ? 'admin' : 'user'}`}>{u.role}</span>,
+    u.role === 'admin' ? 'Semua kandang' : u.coopIds.map((id) => coopName(data, id)).join(', ') || 'Tanpa kandang',
+    <Chip ok={u.active} yes="Aktif" no="Nonaktif" />, <span className="cell-sub">{when(u.lastActiveAt)}</span>,
+    <div className="cell-actions"><Action label="Ubah" onClick={() => open({ type: 'user', id: u.id })} />{u.id !== meId && <Action label={u.active ? 'Nonaktifkan' : 'Aktifkan'} tone={u.active ? 'btn--danger' : 'btn--ok'} busy={pending.has(`toggle-user:${u.id}`)} onClick={() => toggle(u)} />}</div>,
+  ] }));
   return <Card>
     <CardHead title="Daftar pengguna" detail={`${rows.length} dari ${data.users.length} akun.`} extra={<Action label={<><Icon name="plus" />Tambah pengguna</>} tone="btn--primary" onClick={() => open({ type: 'user', id: null })} />} />
     <div className="toolbar">
       <label className="search"><input type="search" id="user-search" placeholder="Cari nama atau email" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Cari pengguna" /></label>
       <div className="segmented" role="group" aria-label="Filter peran">{[['all', 'Semua'], ['admin', 'Admin'], ['pengguna', 'Pengguna']].map(([key, label]) => <button key={key} type="button" className={role === key ? 'is-on' : ''} aria-pressed={role === key} onClick={() => setRole(key)}>{label}</button>)}</div>
     </div>
-    <Table headings={['Nama', 'Peran', 'Kandang', 'Status', 'Terakhir aktif', 'Aksi']} rows={rows} emptyTitle="Pengguna tidak ditemukan" />
+    <CardTable head={['Nama', 'Peran', 'Kandang', 'Status', 'Terakhir aktif', 'Aksi']} rows={rows} empty="Pengguna tidak ditemukan" />
   </Card>;
 }
 
-export function Coops({ data, pending, open, rotate, revoke }: {
-  data: AdminData; pending: ReadonlySet<string>; open: (modal: Modal) => void; rotate: (id: string) => void; revoke: (id: string) => void;
+export function Coops({ data, pending, open, rotate, revoke, remove }: {
+  data: AdminData; pending: ReadonlySet<string>; open: (modal: Modal) => void; rotate: (id: string) => void; revoke: (id: string) => void; remove: (id: string) => void;
 }) {
-  const { coops, devices } = data;
-  const coopRows = coops.map((c) => <tr key={c.id}><td><span className="cell-strong">{c.name}</span><br /><span className="cell-sub">{c.location}</span></td>
-    <td>{c.flockCount} ekor</td><td><Chip ok={c.status === 'aktif'} yes="Aktif" no="Nonaktif" /></td>
-    <td className="is-right"><div className="cell-actions"><Action label="Ubah" onClick={() => open({ type: 'coop', id: c.id })} /><Action label="Anggota" onClick={() => open({ type: 'members', id: c.id })} /></div></td></tr>);
-  const deviceRows = devices.map((d) => <tr key={d.id}><td><span className="cell-strong">{d.name}</span><br /><span className="cell-sub">{d.type.toUpperCase()} · {d.firmware ?? 'firmware belum dilaporkan'}{d.rssi === null ? '' : ` · ${d.rssi} dBm`}</span></td>
-    <td>{coopName(data, d.coopId)}</td><td><Chip ok={d.status === 'online'} yes="Online" no="Offline" /></td><td><span className="cell-sub">{when(d.lastSeenAt)}</span></td>
-    <td className="is-right"><div className="cell-actions">
+  const { coops, devices, users } = data;
+  const members = (coopId: string) => users.filter((u) => u.role === 'pengguna' && u.coopIds.includes(coopId));
+  const coopRows = coops.map((c) => ({ key: c.id, cells: [
+    <><span className="cell-strong">{c.name}</span><br /><span className="cell-sub">{c.location || '—'}</span></>,
+    `${c.flockCount.toLocaleString('id-ID')} ekor`,
+    <span className="cell-sub">{members(c.id).map((u) => u.name).join(', ') || 'Belum ada'}</span>,
+    <Chip ok={c.status === 'aktif'} yes="Aktif" no="Nonaktif" />,
+    <div className="cell-actions"><Action label="Ubah" onClick={() => open({ type: 'coop', id: c.id })} /><Action label="Anggota" onClick={() => open({ type: 'members', id: c.id })} /></div>,
+  ] }));
+  const deviceRows = devices.map((d) => ({ key: d.id, cells: [
+    <><span className="cell-strong">{d.name}</span><br /><span className="cell-sub">{d.type.toUpperCase()} · {d.firmware ? `v${d.firmware}` : 'firmware belum dilaporkan'}{d.rssi === null ? '' : ` · ${d.rssi} dBm${d.rssi < -80 ? ' (lemah)' : ''}`}</span></>,
+    coopName(data, d.coopId), <Chip ok={d.status === 'online'} yes="Online" no="Offline" />, <span className="cell-sub">{when(d.lastSeenAt)}</span>,
+    <div className="cell-actions">
       <Action label="Ubah" onClick={() => open({ type: 'device', id: d.id })} />
       {d.type === 'esp' && <Action label="Kunci baru" busy={pending.has(`rotate-key:${d.id}`)} onClick={() => rotate(d.id)} />}
       {d.hasApiKey && <Action label="Cabut kunci" tone="btn--danger" busy={pending.has(`revoke-key:${d.id}`)} onClick={() => revoke(d.id)} />}
-    </div></td></tr>);
+      <Action label={<><Icon name="trash" />Hapus</>} tone="btn--danger" busy={pending.has(`delete-device:${d.id}`)} onClick={() => remove(d.id)} />
+    </div>,
+  ] }));
   return <div className="stack">
-    <Card><CardHead title="Kandang" detail={`${coops.length} terdaftar.`} extra={<Action label={<><Icon name="plus" />Tambah kandang</>} tone="btn--primary" onClick={() => open({ type: 'coop', id: null })} />} /><Table headings={['Kandang', 'Populasi', 'Status', 'Aksi']} rows={coopRows} emptyTitle="Belum ada kandang" /></Card>
-    <Card><CardHead title="Perangkat" detail={`${devices.length} terdaftar.`} extra={coops.length ? <Action label={<><Icon name="plus" />Tambah perangkat</>} tone="btn--primary" onClick={() => open({ type: 'device', id: null })} /> : null} /><Table headings={['Perangkat', 'Kandang', 'Status', 'Terakhir lapor', 'Aksi']} rows={deviceRows} emptyTitle="Belum ada perangkat" /></Card>
+    <Card><CardHead title="Kandang" detail={`${coops.length} terdaftar.`} extra={<Action label={<><Icon name="plus" />Tambah kandang</>} tone="btn--primary" onClick={() => open({ type: 'coop', id: null })} />} /><CardTable head={['Kandang', 'Populasi', 'Anggota', 'Status', 'Aksi']} rows={coopRows} empty="Belum ada kandang" /></Card>
+    <Card><CardHead title="Perangkat" detail={`${devices.length} terdaftar.`} extra={coops.length ? <Action label={<><Icon name="plus" />Tambah perangkat</>} tone="btn--primary" onClick={() => open({ type: 'device', id: null })} /> : null} /><CardTable head={['Perangkat', 'Kandang', 'Status', 'Terakhir lapor', 'Aksi']} rows={deviceRows} empty="Belum ada perangkat" /></Card>
   </div>;
 }
 
@@ -158,12 +160,6 @@ export function Control({ data, coopId, pickCoop, pending, run }: CoopProps & { 
       </article>;
     })}</div>
   </div>;
-}
-
-export function Logs({ audit }: { audit: AuditEntry[] }) {
-  return <Card>{audit.length
-    ? <div className="timeline">{audit.map((e) => <div className="tl-row" key={e.id}><span className="tl-node" /><div className="tl-copy"><strong>{e.action}</strong><small>{e.targetType} · {e.actorName}</small></div><time>{when(e.createdAt)}</time></div>)}</div>
-    : <Empty title="Belum ada aktivitas" detail="Perubahan akan tercatat di sini." icon="logs" />}</Card>;
 }
 
 export function Settings({ me, theme, setTheme, notify, handleError }: {

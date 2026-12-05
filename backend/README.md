@@ -33,6 +33,8 @@ Server juga menyajikan frontend hasil build dari `../dist` (jalankan `npm run bu
 | `FRONTEND_DIR` | `../dist` | hasil `npm run build` frontend |
 | `NODE_ENV` | — | `production` = cookie `Secure` (wajib HTTPS) |
 | `TRUST_PROXY` | `false` | `true` jika di belakang reverse proxy (IP untuk rate limit) |
+| `APP_TZ` | `Asia/Jakarta` | zona waktu jadwal lampu |
+| `AUTOMATION` | aktif | `off` mematikan tick peringatan offline + jadwal lampu (mis. bila ada lebih dari satu instance server) |
 
 ## Checklist produksi
 
@@ -50,12 +52,23 @@ Error selalu `{ "error": { "code", "message" } }`.
 `PATCH /auth/me`, `POST /auth/me/password`
 
 **Pengguna (anggota kandang / admin)** — `GET /coops/:id/dashboard`,
-`GET /coops/:id/telemetry?from&to&limit`, `POST /coops/:id/actuators/water_pump` `{on}`, `POST /coops/:id/actuators/lighting` `{on}`,
-`POST /coops/:id/actuators/music` `{on, volume?, track?}`, `GET /commands/:id`
+`GET /coops/:id/telemetry?from&to&limit&bucket` (bucket detik = rata-rata per selang, rentang maks. 93 hari),
+`POST /coops/:id/actuators/water_pump` `{on}`, `POST /coops/:id/actuators/lighting` `{on}`,
+`POST /coops/:id/actuators/music` `{on, volume?, track?}`, `GET /commands/:id`, `GET /coops/:id/activity`,
+`GET /coops/:id/eggs?from&to`, `PUT|DELETE /coops/:id/eggs/:date` `{eggCount, note?, feedKg?, eggKg?, version}`,
+`PATCH /coops/:id/flock` `{flockCount, expected}`, `GET|POST /coops/:id/flock-events` `{date, kind: mati|afkir|tambah, count, note?, expected}`,
+`GET /coops/:id/rules`, `PUT /coops/:id/rules` (admin), `GET /coops/:id/alerts?status=open|all`
 
 **Admin** — `GET|POST /admin/users`, `PATCH /admin/users/:id`, `GET|POST /admin/coops`,
 `PATCH /admin/coops/:id`, `PUT /admin/coops/:id/members` `{userIds}`, `GET|POST /admin/devices`,
-`PATCH /admin/devices/:id`, `POST /admin/devices/:id/rotate-key`, `GET /admin/audit-log`
+`PATCH|DELETE /admin/devices/:id`, `POST /admin/devices/:id/rotate-key`, `PUT /admin/users/:id/coops` `{coopIds}`,
+`GET /admin/logs?from&to&coopId&actorId&category&before&limit` (log gabungan perubahan + perintah alat; `actorId=system` = jadwal),
+`GET /admin/eggs?from&to&coopId` (telur + mutasi populasi semua kandang), `GET /admin/alerts?status&coopId`, `GET /admin/audit-log`
+
+**Aturan & peringatan** — tiap kandang punya batas suhu/kelembapan, batas offline (menit), dan jadwal lampu
+(maks. 4 jendela `{on, off}` HH:MM). Tanpa aturan tersimpan dipakai bawaan: suhu maks. 32°C, offline 5 menit.
+Peringatan suhu/kelembapan dievaluasi tiap telemetri (dengan histeresis 0,5°C / 2%); offline dan jadwal lampu
+oleh tick 20 detik di proses server. Perintah jadwal tercatat dengan `requested_by = NULL`.
 
 **ESP32** (header `Authorization: Bearer <apiKey>`; key tampil sekali saat perangkat dibuat)
 
@@ -82,5 +95,6 @@ dan CHECK `water_valve`; `CREATE TABLE IF NOT EXISTS` tidak mengubahnya).
 ## Batasan P0
 
 - Rate limit login di memori proses (reset saat restart, tidak dibagi antar instance).
-- Belum ada: notifikasi/alert, mesin aturan, SSE, lampu, kamera, catatan telur (P1/P2).
+- Peringatan tampil di aplikasi (Notifikasi); belum dikirim ke Telegram/WhatsApp/push.
+- Belum ada: SSE, kamera.
 - Frontend memakai API ini (`src/api.ts`).

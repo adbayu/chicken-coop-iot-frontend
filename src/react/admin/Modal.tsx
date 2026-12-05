@@ -15,11 +15,13 @@ interface Props {
 }
 
 export function ModalView({ modal, data, coopId, close, save, notify }: Props) {
+  const { users, coops, devices } = data;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [role, setRole] = useState(modal.type === 'user' ? users.find((x) => x.id === modal.id)?.role ?? 'pengguna' : 'pengguna');
   const dialog = useRef<HTMLDivElement>(null);
   const keyInput = useRef<HTMLInputElement>(null);
-  const { users, coops, devices } = data;
 
   useEffect(() => { dialog.current?.querySelector('input')?.focus(); }, []);
 
@@ -60,8 +62,13 @@ export function ModalView({ modal, data, coopId, close, save, notify }: Props) {
           <Field label="Nama lengkap"><input name="name" maxLength={80} required defaultValue={u?.name} /></Field>
           <Field label="Email"><input type="email" name="email" required defaultValue={u?.email} readOnly={Boolean(u)} /></Field>
           <Field label="Telepon"><input type="tel" name="phone" maxLength={30} defaultValue={u?.phone} /></Field>
-          <Field label="Peran"><select name="role" defaultValue={u?.role ?? 'pengguna'}><option value="pengguna">Pengguna</option><option value="admin">Admin</option></select></Field>
+          <Field label="Peran"><select name="role" value={role} onChange={(e) => setRole(e.target.value as typeof role)}><option value="pengguna">Pengguna</option><option value="admin">Admin</option></select></Field>
           <Field label={u ? 'Kata sandi baru (kosongkan bila tetap)' : 'Kata sandi'}><input type="password" name="password" autoComplete="new-password" minLength={8} maxLength={200} required={!u} /></Field>
+          {role === 'pengguna'
+            ? <fieldset className="field field-full check-group"><legend className="label">Akses kandang</legend>
+              {coops.length ? <div className="check-list">{coops.map((c) => <label key={c.id} className="check-row"><input type="checkbox" name="coopIds" value={c.id} defaultChecked={u?.coopIds.includes(c.id)} /><span>{c.name}<small>{c.location}</small></span></label>)}</div>
+                : <p className="hint">Belum ada kandang.</p>}</fieldset>
+            : <p className="hint field-full">Admin otomatis bisa mengakses semua kandang.</p>}
         </div>,
       };
     }
@@ -82,7 +89,16 @@ export function ModalView({ modal, data, coopId, close, save, notify }: Props) {
       return {
         title: `Anggota ${coops.find((c) => c.id === modal.id)?.name ?? 'Tanpa kandang'}`,
         body: list.length
-          ? <div className="form-grid">{list.map((u) => <label key={u.id}><input type="checkbox" name="userIds" value={u.id} defaultChecked={u.coopIds.includes(modal.id)} /> {u.name} ({u.email})</label>)}</div>
+          ? <>
+            <label className="search modal-search"><input type="search" placeholder="Cari nama atau email" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Cari pengguna" /></label>
+            <p className="hint">Centang pengguna yang boleh memantau dan mengontrol kandang ini. Admin selalu punya akses.</p>
+            {/* yang tidak cocok disembunyikan (bukan dihapus) agar centangnya tetap ikut tersimpan */}
+            <div className="check-list">{list.map((u) => {
+              const q = search.trim().toLowerCase();
+              const hidden = Boolean(q) && !`${u.name} ${u.email}`.toLowerCase().includes(q);
+              return <label key={u.id} className="check-row" hidden={hidden}><input type="checkbox" name="userIds" value={u.id} defaultChecked={u.coopIds.includes(modal.id)} /><span>{u.name}<small>{u.email}{u.active ? '' : ' · nonaktif'}</small></span></label>;
+            })}</div>
+          </>
           : <Empty title="Belum ada pengguna" detail="Daftarkan pengguna terlebih dahulu." icon="users" />,
       };
     }

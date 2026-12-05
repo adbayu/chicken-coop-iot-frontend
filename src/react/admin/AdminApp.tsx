@@ -1,25 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Navigate, useLocation } from 'react-router-dom';
-import { api, ApiError, type Actuator, type AuditEntry, type Command, type Coop, type Dashboard, type Device, type TelemetryPoint, type User } from '../../api.ts';
+import { api, ApiError, type Actuator, type Alert, type Command, type Coop, type Dashboard, type Device, type EggLog, type User } from '../../api.ts';
+import { localDate } from '../../egg-report.ts';
 import { normalizeAdminPage, parseFlockCount, resolveTheme, type AdminPage, type ThemeChoice } from '../../admin/state.ts';
 import { Gate } from './Gate.tsx';
 import { ModalView, type Modal } from './Modal.tsx';
 import { Icon, ErrorBox } from './ui.tsx';
-import { Control, Coops, DashboardPage, History, Logs, Settings, THEMES, Unavailable, Users } from './views.tsx';
+import { Control, Coops, DashboardPage, Settings, THEMES, Unavailable, Users } from './views.tsx';
+import { AlertsPage, HistoryPage, LogsPage, ProductionPage, RulesPage } from './ops.tsx';
 import { FEATURES } from '../../features.ts';
 import '../../admin/styles.css';
 
 interface NavItem { id: AdminPage; label: string; icon: string; title: string; lede: string }
 const ALL_NAV: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: 'grid', title: 'Dashboard', lede: 'Ringkasan kandang, perangkat, dan pengguna.' },
-  { id: 'riwayat', label: 'Riwayat', icon: 'calendar', title: 'Riwayat sensor', lede: 'Pembacaan suhu dan kelembapan 24 jam terakhir.' },
+  { id: 'riwayat', label: 'Riwayat', icon: 'calendar', title: 'Riwayat sensor', lede: 'Suhu dan kelembapan per rentang waktu, bisa diekspor.' },
   { id: 'users', label: 'Pengguna', icon: 'users', title: 'Pengguna', lede: 'Kelola akun pengguna dan admin.' },
   { id: 'coops', label: 'Kandang', icon: 'coop', title: 'Kandang & perangkat', lede: 'Data kandang, anggota, dan perangkat ESP32.' },
   { id: 'control', label: 'Kontrol', icon: 'sliders', title: 'Kontrol perangkat', lede: 'Pompa air, lampu, dan musik. Status mengikuti laporan perangkat.' },
-  { id: 'notifications', label: 'Notifikasi', icon: 'bell', title: 'Notifikasi', lede: 'Pemberitahuan kandang.' },
-  { id: 'rules', label: 'Aturan', icon: 'sliders', title: 'Aturan & otomasi', lede: 'Ambang sensor dan jadwal.' },
+  { id: 'eggs', label: 'Produksi', icon: 'egg', title: 'Produksi & populasi', lede: 'Telur, pakan, dan mutasi ayam semua kandang.' },
+  { id: 'notifications', label: 'Notifikasi', icon: 'bell', title: 'Notifikasi', lede: 'Peringatan suhu, kelembapan, dan perangkat offline.' },
+  { id: 'rules', label: 'Aturan', icon: 'sliders', title: 'Aturan & otomasi', lede: 'Batas peringatan dan jadwal lampu per kandang.' },
   { id: 'cameras', label: 'Kamera', icon: 'camera', title: 'Kamera kandang', lede: 'Sumber kamera.' },
-  { id: 'logs', label: 'Log', icon: 'logs', title: 'Log aktivitas', lede: '100 perubahan terakhir.' },
+  { id: 'logs', label: 'Log', icon: 'logs', title: 'Log aktivitas', lede: 'Cari per tanggal, kandang, pengguna, atau jenis; ekspor ke CSV/PDF.' },
   { id: 'settings', label: 'Pengaturan', icon: 'gear', title: 'Pengaturan', lede: 'Akun admin dan tampilan.' },
 ];
 const NAV = ALL_NAV.filter((n) => n.id !== 'cameras' || FEATURES.camera);
@@ -28,8 +31,13 @@ const THEME_KEY = 'smart-poultry-admin-theme-v2';
 const pathOf = (id: AdminPage) => (id === 'dashboard' ? '/admin' : `/admin/${id}`);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export interface AdminData { users: User[]; coops: Coop[]; devices: Device[]; audit: AuditEntry[]; dashboards: Map<string, Dashboard>; history: TelemetryPoint[] }
-const NO_DATA: AdminData = { users: [], coops: [], devices: [], audit: [], dashboards: new Map(), history: [] };
+export interface AdminData {
+  users: User[]; coops: Coop[]; devices: Device[]; dashboards: Map<string, Dashboard>;
+  /** peringatan yang sedang berlangsung, semua kandang */
+  alerts: Alert[];
+  eggsToday: (EggLog & { coopId: string })[];
+}
+const NO_DATA: AdminData = { users: [], coops: [], devices: [], dashboards: new Map(), alerts: [], eggsToday: [] };
 
 function savedTheme(): ThemeChoice {
   try {
@@ -87,12 +95,10 @@ function App() {
 
   const reload = useCallback(async () => {
     try {
-      const [u, c, d, a] = await Promise.all([api.admin.users(), api.admin.coops(), api.admin.devices(), api.admin.auditLog()]);
+      const today = localDate();
+      const [u, c, d, a, e] = await Promise.all([api.admin.users(), api.admin.coops(), api.admin.devices(), api.admin.alerts('open'), api.admin.eggs(today, today)]);
       const list = await Promise.all(c.coops.map((x) => api.dashboard(x.id)));
-      const { pageId: page, coopId: wanted } = current.current;
-      const target = c.coops.some((x) => x.id === wanted) ? wanted : c.coops[0]?.id;
-      const history = target && page === 'riwayat' ? (await api.telemetry(target, new Date(Date.now() - 24 * 60 * 60_000), 10_000)).points : [];
-      setData({ users: u.users, coops: c.coops, devices: d.devices, audit: a.entries, dashboards: new Map(list.map((x) => [x.coop.id, x])), history });
+      setData({ users: u.users, coops: c.coops, devices: d.devices, dashboards: new Map(list.map((x) => [x.coop.id, x])), alerts: a.alerts, eggsToday: e.logs });
       setLoadError('');
     } catch (error) {
       setLoadError(handleError(error));
@@ -111,7 +117,7 @@ function App() {
   useEffect(() => {
     if (!isAdmin) return;
     void reload();
-  }, [isAdmin, reload, coopId, pageId]);
+  }, [isAdmin, reload]);
 
   // muat ulang berkala; ditunda selama admin mengisi sesuatu atau dialog terbuka
   useEffect(() => {
@@ -197,12 +203,19 @@ function App() {
       if (open.type === 'user') {
         const base = { name: text('name'), phone: text('phone'), role: text('role') as User['role'] };
         const password = String(form.get('password') ?? '');
-        if (open.id) {
+        let userId = open.id;
+        if (userId) {
           // role hanya dikirim bila berubah: server mencabut sesi setiap kali role dikirim
-          const changed = data.users.find((u) => u.id === open.id)?.role !== base.role;
-          await api.admin.updateUser(open.id, { name: base.name, phone: base.phone, ...(changed && { role: base.role }), ...(password && { password }) });
+          const changed = data.users.find((u) => u.id === userId)?.role !== base.role;
+          await api.admin.updateUser(userId, { name: base.name, phone: base.phone, ...(changed && { role: base.role }), ...(password && { password }) });
         } else {
-          await api.admin.createUser({ ...base, email: text('email'), password });
+          userId = (await api.admin.createUser({ ...base, email: text('email'), password })).user.id;
+        }
+        // admin otomatis melihat semua kandang; kandang hanya diatur untuk peran pengguna
+        if (base.role === 'pengguna') {
+          const coopIds = form.getAll('coopIds').map(String);
+          const before = data.users.find((u) => u.id === userId)?.coopIds ?? [];
+          if (coopIds.length !== before.length || coopIds.some((x) => !before.includes(x))) await api.admin.setUserCoops(userId, coopIds);
         }
       } else if (open.type === 'coop') {
         const body = { name: text('name'), location: text('location'), flockCount: parseFlockCount(text('flockCount')) };
@@ -245,13 +258,17 @@ function App() {
   }
 
   const page = NAV.find((p) => p.id === pageId)!;
-  const navLink = (item: NavItem, cls: string, labelClass?: string) => <Link key={item.id} className={`${cls}${item.id === pageId ? ' is-active' : ''}`} to={pathOf(item.id)} aria-current={item.id === pageId ? 'page' : undefined} title={item.label} onClick={() => setMoreOpen(false)}><Icon name={item.icon} /><span className={labelClass}>{item.label}</span></Link>;
+  const openAlerts = data.alerts.length;
+  const navLink = (item: NavItem, cls: string, labelClass?: string) => <Link key={item.id} className={`${cls}${item.id === pageId ? ' is-active' : ''}`} to={pathOf(item.id)} aria-current={item.id === pageId ? 'page' : undefined} title={item.label} onClick={() => setMoreOpen(false)}><Icon name={item.icon} /><span className={labelClass}>{item.label}</span>
+    {item.id === 'notifications' && openAlerts > 0 && <span className="nav-badge" aria-label={`${openAlerts} peringatan aktif`}>{openAlerts}</span>}</Link>;
   const common = { data, coopId, pickCoop: setSelected, pending };
+  const pageProps = { data, notify, handleError };
 
   const view = () => {
     switch (pageId) {
       case 'dashboard': return <DashboardPage data={data} />;
-      case 'riwayat': return <History {...common} />;
+      case 'riwayat': return <HistoryPage {...pageProps} coopId={coopId} pickCoop={setSelected} />;
+      case 'eggs': return <ProductionPage {...pageProps} />;
       case 'users': return <Users data={data} meId={me.id} pending={pending} open={setModal} toggle={(user) => {
         if (user.active && !window.confirm(`Nonaktifkan ${user.name}?`)) return;
         void act(`toggle-user:${user.id}`, async () => { await api.admin.updateUser(user.id, { active: !user.active }); return 'Status pengguna diperbarui.'; });
@@ -261,15 +278,20 @@ function App() {
           if (!window.confirm('Buat kunci baru? Kunci lama langsung tidak berlaku dan ESP32 harus di-flash ulang.')) return;
           void act(`rotate-key:${id}`, async () => { setModal({ type: 'key', key: (await api.admin.rotateKey(id)).apiKey }); return 'Kunci baru dibuat.'; });
         }}
+        remove={(id) => {
+          const d = data.devices.find((x) => x.id === id);
+          if (!window.confirm(`Hapus perangkat ${d?.name ?? ''}? Riwayat sensor dari perangkat ini ikut terhapus dan tidak bisa dikembalikan.`)) return;
+          void act(`delete-device:${id}`, async () => { await api.admin.deleteDevice(id); return 'Perangkat dihapus.'; });
+        }}
         revoke={(id) => {
           if (!window.confirm('Cabut kunci? Perangkat tidak bisa mengirim data sampai diberi kunci baru.')) return;
           void act(`revoke-key:${id}`, async () => { await api.admin.updateDevice(id, { revokeKey: true }); return 'Kunci dicabut.'; });
         }} />;
       case 'control': return <Control key={coopId} {...common} run={runCommand} />;
-      case 'logs': return <Logs audit={data.audit} />;
+      case 'logs': return <LogsPage {...pageProps} />;
       case 'settings': return <Settings me={me} theme={theme} setTheme={chooseTheme} notify={notify} handleError={handleError} />;
-      case 'notifications': return <Unavailable icon="bell" detail="Pemberitahuan otomatis belum diaktifkan di server." />;
-      case 'rules': return <Unavailable icon="sliders" detail="Mesin aturan dan jadwal belum diaktifkan di server." />;
+      case 'notifications': return <AlertsPage {...pageProps} />;
+      case 'rules': return <RulesPage {...pageProps} coopId={coopId} pickCoop={setSelected} />;
       case 'cameras': return <Unavailable icon="camera" detail="Belum ada kamera yang terhubung ke sistem." />;
     }
   };

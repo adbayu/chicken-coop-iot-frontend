@@ -1,5 +1,6 @@
 import { requireDevice } from '../auth.js';
 import { fail, tx, type Queryable } from '../db.js';
+import { evaluateTelemetry } from '../automation.js';
 import type { FastifyInstance } from 'fastify';
 import type { CommandRow } from '../types.js';
 
@@ -55,6 +56,7 @@ export default async function deviceRoutes(app: FastifyInstance) {
       }
       await t.prepare('UPDATE devices SET last_seen_at = ?, firmware = COALESCE(?, firmware), rssi = COALESCE(?, rssi) WHERE id = ?')
         .run(now, b.firmware ?? null, b.rssi ?? null, device.id);
+      await evaluateTelemetry(t, device.coop_id, b.temperature_c ?? null, b.humidity_pct ?? null, now);
 
       await expireStaleCommands(t, device.coop_id, now);
       const pending = await t.prepare(`SELECT id, actuator, payload FROM commands WHERE coop_id = ? AND status = 'pending' ORDER BY id FOR UPDATE`).all<CommandRow>(device.coop_id);
