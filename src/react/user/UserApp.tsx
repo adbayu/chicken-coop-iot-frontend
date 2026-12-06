@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Link, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError, type ActivityItem, type Alert, type CoopSummary, type Dashboard, type User } from '../../api.ts';
-import { describeActivity, unseenFromOthers } from '../../activity.ts';
+import { describeActivity } from '../../activity.ts';
 import { describeAlert } from '../../alerts.ts';
+import { newestNotificationAt, unreadNotifications } from '../../notify.ts';
+import { clearSystemNotifications, initSystemNotify, showSystemNotification } from '../../system-notify.ts';
 import { ACTUATOR_OF, getDashboardModel, normalizePage, type ControlKey } from '../../state.ts';
 import { attachScrollReveal } from '../../scroll-reveal.ts';
 import { attachFeatureEntryCards, shouldPlayFeatureEntry } from '../../feature-entry.ts';
@@ -35,6 +37,8 @@ const errorMessage = (error: unknown) => (error instanceof Error ? error.message
 interface CoopData { dashboard: Dashboard | null; activity: ActivityItem[] | null; alerts: Alert[]; error: string }
 const NO_DATA: CoopData = { dashboard: null, activity: null, alerts: [], error: '' };
 const seenKey = (userId: string, coopId: string) => `smart-poultry-activity-seen:${userId}:${coopId}`;
+/** Tab tidak sedang dilihat: kabari lewat notifikasi sistem, bukan hanya toast. */
+const away = () => document.visibilityState !== 'visible';
 function readSeen(key: string) { try { return window.localStorage.getItem(key); } catch { return null; } }
 function writeSeen(key: string, at: string) { try { window.localStorage.setItem(key, at); } catch { /* mode privat */ } }
 
@@ -53,6 +57,7 @@ function useToast() {
 
 function App() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const { toast, notify } = useToast();
   const time = useTimeTheme(notify);
   const [booting, setBooting] = useState(true);
@@ -93,13 +98,21 @@ function App() {
       // peringatan yang baru muncul sejak muatan sebelumnya -> beri tahu sekali
       const knownA = knownAlerts.current;
       const opened = alerts.alerts.filter((a) => !a.resolvedAt && knownA?.coopId === id && !knownA.ids.has(a.id));
-      if (opened.length) notify(`Peringatan: ${describeAlert(opened[0]).title}. ${describeAlert(opened[0]).text}`);
+      if (opened.length) {
+        const view = describeAlert(opened[0]);
+        notify(`Peringatan: ${view.title}. ${view.text}`);
+        if (away()) void showSystemNotification(view.title, view.text + (opened.length > 1 ? ` (+${opened.length - 1} peringatan lain)` : ''), `alert-${id}`);
+      }
       knownAlerts.current = { coopId: id, ids: new Set(alerts.alerts.filter((a) => !a.resolvedAt).map((a) => a.id)) };
       // aktivitas baru dari pengguna lain di kandang yang sama -> beri tahu sekilas
       const known = knownActivity.current;
       if (known?.coopId === id) {
         const fresh = activity.items.filter((item) => !known.ids.has(item.id) && item.actor.id !== meId.current);
-        if (fresh.length) notify(describeActivity(fresh[0], meId.current).text + (fresh.length > 1 ? ` (+${fresh.length - 1} aktivitas lain)` : ''));
+        if (fresh.length) {
+          const text = describeActivity(fresh[0], meId.current).text + (fresh.length > 1 ? ` (+${fresh.length - 1} aktivitas lain)` : '');
+          notify(text);
+          if (away()) void showSystemNotification('Aktivitas kandang', text, `activity-${id}`);
+        }
       }
       knownActivity.current = { coopId: id, ids: new Set([...(known?.coopId === id ? known.ids : []), ...activity.items.map((item) => item.id)]) };
     } catch (error) {
@@ -129,15 +142,29 @@ function App() {
   useEffect(() => {
     if (!user?.id || !coopId) return;
     void loadCoop(coopId);
+    // 5 detik saat dilihat; di latar belakang tetap dipantau tiap 30 detik agar notifikasi sistem bisa muncul
     let busy = false;
+    let tick = 0;
     const timer = window.setInterval(async () => {
-      if (busy || document.hidden) return;
+      tick += 1;
+      if (busy || (document.hidden && tick % 6)) return;
       busy = true;
       await loadCoop(coopId);
       busy = false;
     }, 5_000);
-    return () => window.clearInterval(timer);
+    const back = () => { if (!document.hidden && !busy) void loadCoop(coopId); };
+    document.addEventListener('visibilitychange', back);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', back); };
   }, [user?.id, coopId, loadCoop]);
+
+  // klik notifikasi sistem saat aplikasi sudah terbuka -> pindah ke halaman Notifikasi
+  useEffect(() => {
+    if (!user?.id || !('serviceWorker' in navigator)) return;
+    initSystemNotify();
+    const onMessage = (event: MessageEvent<{ type?: string }>) => { if (event.data?.type === 'open-notifications') navigate('/app/notifications'); };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [user?.id, navigate]);
 
   /** Kirim perintah lalu tunggu konfirmasi perangkat (server mengedaluwarsakan setelah 60 detik). */
   const run: RunCommand = async (key, body) => {
@@ -215,17 +242,19 @@ function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, 
   const previous = useRef<string | null>(null);
   const dark = time.theme.colorMode === 'dark';
   const ready = Boolean(data.dashboard);
-  // penanda notifikasi belum dibaca: aktivitas orang lain sejak halaman Notifikasi terakhir dibuka
+  // belum dibaca = peringatan baru + aktivitas orang lain sejak halaman Notifikasi terakhir dibuka.
+  // Membuka halaman itu menandai semuanya terbaca dan menutup notifikasi sistem yang masih tampil.
   const seenStorageKey = seenKey(user.id, coopId);
   const [, markRead] = useState(0);
-  const newestAt = data.activity?.[0]?.at;
+  const newestAt = newestNotificationAt(data.alerts, data.activity ?? []);
   useEffect(() => {
-    if (pageId === 'notifications' && newestAt && readSeen(seenStorageKey) !== newestAt) { writeSeen(seenStorageKey, newestAt); markRead((n) => n + 1); }
+    if (pageId !== 'notifications') return;
+    void clearSystemNotifications();
+    if (newestAt && readSeen(seenStorageKey) !== newestAt) { writeSeen(seenStorageKey, newestAt); markRead((n) => n + 1); }
   }, [pageId, newestAt, seenStorageKey]);
   const openAlerts = data.alerts.filter((a) => !a.resolvedAt);
-  // peringatan yang masih berlangsung selalu dihitung, aktivitas hanya yang belum dilihat
-  const unread = openAlerts.length + (pageId === 'notifications' ? 0 : unseenFromOthers(data.activity ?? [], user.id, readSeen(seenStorageKey)).length);
-  const badge = unread > 0 && <span className={`unread-badge${openAlerts.length ? ' is-alert' : ''}`} aria-label={`${unread} pemberitahuan baru`}>{unread > 9 ? '9+' : unread}</span>;
+  const unread = pageId === 'notifications' ? { count: 0, hasAlert: false } : unreadNotifications(data.alerts, data.activity ?? [], user.id, readSeen(seenStorageKey));
+  const badge = unread.count > 0 && <span className={`unread-badge${unread.hasAlert ? ' is-alert' : ''}`} aria-label={`${unread.count} pemberitahuan baru`}>{unread.count > 9 ? '9+' : unread.count}</span>;
   const initials = (user.name || 'Pengguna').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
 
   useEffect(() => {
