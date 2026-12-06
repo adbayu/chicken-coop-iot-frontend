@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getDashboardModel, normalizePage, parseVolume, toChartSeries } from '../src/state.ts';
+import { getDashboardModel, normalizePage, parseVolume } from '../src/state.ts';
 import type { Dashboard } from '../src/api.ts';
 
 const off = { on: false, reportedAt: null, busy: false };
@@ -59,12 +59,4 @@ test('halaman kamera disembunyikan selama fiturnya belum pasti', () => {
 test('volume hanya bilangan bulat 0-100', () => {
   assert.equal(parseVolume('45'), 45);
   for (const bad of ['', '101', '-1', '4.5', 'x']) assert.throws(() => parseVolume(bad));
-});
-
-test('deret grafik membuang null, dibatasi, dan menyertakan pembacaan terbaru', () => {
-  const points = Array.from({ length: 180 }, (_, i) => ({ recordedAt: new Date(i * 10_000).toISOString(), temperatureC: i, humidityPercent: null }));
-  const series = toChartSeries(points, 'temperatureC');
-  assert.equal(series.values.length, 30);
-  assert.equal(series.values.at(-1), 179);
-  assert.equal(toChartSeries(points, 'humidityPercent').values.length, 0);
 });

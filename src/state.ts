@@ -1,5 +1,5 @@
 /** Pemetaan murni data backend -> tampilan panel pengguna. Tidak ada data bawaan. */
-import type { Dashboard, TelemetryPoint } from './api.ts';
+import type { Dashboard } from './api.ts';
 import type { PageId } from './ui-types.ts';
 import { FEATURES } from './features.ts';
 export type { PageId } from './ui-types.ts';
@@ -45,16 +45,5 @@ export function getDashboardModel(displayName: string, dashboard: Dashboard | nu
     lightingLabel: status(actuators?.lighting),
     musicLabel: status(actuators?.music),
     musicVolume: actuators?.music.volume ?? null,
-  };
-}
-
-/** Ringkas telemetri menjadi paling banyak `max` titik (selalu menyertakan yang terbaru). */
-export function toChartSeries(points: TelemetryPoint[], key: 'temperatureC' | 'humidityPercent', max = 30) {
-  const valid = points.filter((p) => p[key] != null);
-  const step = Math.max(1, Math.ceil(valid.length / max));
-  const picked = valid.filter((_, i) => (valid.length - 1 - i) % step === 0);
-  return {
-    values: picked.map((p) => p[key] as number),
-    labels: picked.map((p) => new Date(p.recordedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })),
   };
 }
