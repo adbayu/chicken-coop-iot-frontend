@@ -1,16 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { api, MUSIC_TRACKS, type ActivityItem, type Alert, type Dashboard, type User } from '../../api.ts';
+import { api, MUSIC_TRACKS, type ActivityItem, type Alert, type Dashboard, type Rules, type TelemetryPoint, type User } from '../../api.ts';
+import { fmtClock, fmtNumber, fmtTick, gapFor, niceScale, segments, timeTicks, trendLevel, trendPoints, trendStats, TREND_RANGES, type TrendKey, type TrendLevel, type TrendPoint, type TrendRange } from '../../trend.ts';
 import { alertDuration, describeAlert } from '../../alerts.ts';
 import { describeActivity } from '../../activity.ts';
-import { type ControlKey, type getDashboardModel, type toChartSeries } from '../../state.ts';
+import { type ControlKey, type getDashboardModel } from '../../state.ts';
 import { Empty, Icon, Lottie, SectionHeading, StatePill } from './ui.tsx';
 import { useAutoVolume } from '../useAutoVolume.ts';
 import { ShareMenu } from './Share.tsx';
 import { coopStatusText } from '../../share-text.ts';
 
 type Model = ReturnType<typeof getDashboardModel>;
-type Series = ReturnType<typeof toChartSeries>;
 const on = (label: string) => label === 'Menyala';
 
 function Environment({ model, caption }: { model: Model; caption: string }) {
@@ -59,31 +59,114 @@ export function Home({ model, notify, alerts }: { model: Model; notify: (text: s
   </div>;
 }
 
-function Trend({ title, series, unit, color }: { title: string; series: Series; unit: string; color: string }) {
-  const { values, labels } = series;
-  if (!values.length) return <article className="trend-card"><div className="trend-card-head"><div><h3>{title}</h3><p>Belum ada pembacaan dalam 30 menit terakhir.</p></div><span className="trend-unit">{unit}</span></div></article>;
-  const width = 560, height = 148, padding = 16;
-  const min = Math.min(...values);
-  const range = Math.max(...values) - min || 1;
-  const points = values.map((value, i) => [padding + (i * (width - padding * 2)) / Math.max(values.length - 1, 1), height - padding - ((value - min) / range) * (height - padding * 2)]);
-  return <article className="trend-card"><div className="trend-card-head"><div><h3>{title}</h3><p>30 menit terakhir</p></div><span className="trend-unit">{unit}</span></div>
-    <svg className="trend-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Grafik ${title}`}>
-      {[40, 78, height - padding].map((y) => <line key={y} x1={padding} y1={y} x2={width - padding} y2={y} className="chart-gridline" />)}
-      <polyline points={points.map((p) => p.join(',')).join(' ')} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-      {points.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="4" fill="var(--surface)" stroke={color} strokeWidth="2"><title>{`${labels[i]}: ${values[i]} ${unit}`}</title></circle>)}
+interface TrendSpec {
+  title: string; unit: string; color: string; minSpan: number; clamp?: [number, number];
+  low: number | null; high: number | null; words: { high: string; low: string };
+}
+
+function Trend({ spec, points, from, to, range, now }: { spec: TrendSpec; points: TrendPoint[]; from: number; to: number; range: TrendRange; now: number | null }) {
+  const { title, unit, color, low, high } = spec;
+  const stats = trendStats(points);
+  const label = TREND_RANGES[range].label;
+  const limitText = low != null && high != null ? `${fmtTick(low)}–${fmtTick(high)} ${unit}`
+    : high != null ? `maksimal ${fmtTick(high)} ${unit}` : low != null ? `minimal ${fmtTick(low)} ${unit}` : '';
+  const head = (level: TrendLevel) => <div className="trend-card-head"><h3>{title}</h3>
+    {level !== 'unknown' && (low != null || high != null) && <span className={`trend-level is-${level}`}>{level === 'high' ? spec.words.high : level === 'low' ? spec.words.low : 'Dalam batas aman'}</span>}</div>;
+  if (!stats) {
+    return <article className="trend-card">{head('unknown')}<p className="trend-empty">Belum ada pembacaan dalam {label} terakhir. Pastikan perangkat online.</p></article>;
+  }
+
+  // angka besar = pembacaan langsung (sama dengan ringkasan di atas); grafik = rata-rata per slot
+  const current = now ?? stats.last;
+  const delta = Math.round((current - points[0].v) * 10) / 10;
+  const level = trendLevel(current, low, high);
+  const scale = niceScale(points.map((p) => p.v), spec.minSpan, [low, high], spec.clamp);
+  const W = 560, H = 220, L = 46, R = 14, T = 14, B = 34;
+  const x = (t: number) => L + ((t - from) / (to - from)) * (W - L - R);
+  const y = (v: number) => T + (1 - (v - scale.lo) / (scale.hi - scale.lo)) * (H - T - B);
+  const inView = (v: number | null): v is number => v != null && v >= scale.lo && v <= scale.hi;
+  const segs = segments(points, gapFor(range));
+  const bandTop = y(Math.min(high ?? scale.hi, scale.hi)), bandBottom = y(Math.max(low ?? scale.lo, scale.lo));
+  const lateStart = stats.since - from > gapFor(range);
+  const change = Math.abs(delta) < 0.1 ? 'stabil' : `${delta > 0 ? 'naik' : 'turun'} ${fmtNumber(Math.abs(delta))} ${unit}`;
+  const summary = `${title} sekarang ${fmtNumber(current)} ${unit}, ${change} dalam ${label} terakhir. Terendah ${fmtNumber(stats.min)}, rata-rata ${fmtNumber(stats.avg)}, tertinggi ${fmtNumber(stats.max)} ${unit}.`;
+
+  return <article className={`trend-card is-${level}`}>
+    {head(level)}
+    <div className="trend-now"><strong>{fmtNumber(current)}</strong><span>{unit}</span><small>{change} {lateStart ? `sejak ${fmtClock(stats.since)}` : `dalam ${label} terakhir`}</small></div>
+    <dl className="trend-stats">
+      <div><dt>Terendah</dt><dd>{fmtNumber(stats.min)}</dd></div>
+      <div><dt>Rata-rata</dt><dd>{fmtNumber(stats.avg)}</dd></div>
+      <div><dt>Tertinggi</dt><dd>{fmtNumber(stats.max)}</dd></div>
+    </dl>
+    <svg className="trend-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={summary}>
+      {(low != null || high != null) && bandBottom > bandTop && <rect x={L} y={bandTop} width={W - L - R} height={bandBottom - bandTop} className="trend-band" />}
+      {scale.ticks.map((v) => <g key={v}><line x1={L} y1={y(v)} x2={W - R} y2={y(v)} className="chart-gridline" /><text x={L - 8} y={y(v) + 5} className="trend-tick" textAnchor="end">{fmtTick(v)}</text></g>)}
+      {[low, high].filter(inView).map((v) => <g key={`lim-${v}`}><line x1={L} y1={y(v)} x2={W - R} y2={y(v)} className="trend-limit" /><text x={L + 6} y={y(v) - 6} className="trend-limit-text">batas {fmtTick(v)}</text></g>)}
+      {timeTicks(from, to, TREND_RANGES[range].tickMs).map((t) => <text key={t} x={x(t)} y={H - 8} className="trend-tick" textAnchor="middle">{fmtClock(t)}</text>)}
+      {segs.map((seg, i) => seg.length > 1
+        ? <polyline key={i} points={seg.map((p) => `${x(p.t)},${y(p.v)}`).join(' ')} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        : <circle key={i} cx={x(seg[0].t)} cy={y(seg[0].v)} r="3" fill={color} />)}
+      {points.map((p) => <circle key={p.t} cx={x(p.t)} cy={y(p.v)} r="9" fill="transparent"><title>{`${fmtClock(p.t)}: ${fmtNumber(p.v)} ${unit}`}</title></circle>)}
+      <circle cx={x(points.at(-1)!.t)} cy={y(stats.last)} r="6" fill="var(--surface)" stroke={color} strokeWidth="3" />
     </svg>
-    <div className="trend-axis"><span>{labels[0]}</span><span>{labels.at(-1)}</span></div>
+    <p className="trend-foot">
+      {limitText ? <>Batas aman: <strong>{limitText}</strong>. </> : 'Belum ada batas aman; admin bisa mengaturnya di menu Aturan. '}
+      {lateStart && `Data baru ada sejak ${fmtClock(stats.since)}. `}
+      {segs.length > 1 && 'Garis terputus berarti perangkat sempat tidak mengirim data.'}
+    </p>
   </article>;
 }
 
-export function Monitor({ model, temperature, humidity }: { model: Model; temperature: Series; humidity: Series }) {
+export function Monitor({ model, live, coopId, onError }: { model: Model; live: TelemetryPoint | null; coopId: string; onError: (error: unknown) => string }) {
+  const [range, setRange] = useState<TrendRange>('30m');
+  const [data, setData] = useState<{ points: TelemetryPoint[]; from: number; to: number; range: TrendRange } | null>(null);
+  const [rules, setRules] = useState<Rules | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    api.rules(coopId).then(({ rules: r }) => { if (alive) setRules(r); }, () => {});
+    return () => { alive = false; };
+  }, [coopId]);
+
+  useEffect(() => {
+    let alive = true;
+    const spec = TREND_RANGES[range];
+    const load = () => {
+      const to = Date.now(), from = to - spec.ms;
+      api.telemetry(coopId, new Date(from), 2000, new Date(to), spec.bucketS).then(
+        (r) => { if (alive) { setData({ points: r.points, from, to, range }); setError(''); } },
+        (cause) => { if (alive) setError(onError(cause)); },
+      );
+    };
+    load();
+    const timer = window.setInterval(() => { if (!document.hidden) load(); }, range === '30m' ? 15_000 : 60_000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [coopId, range, onError]);
+
+  const specs: [TrendSpec, TrendKey][] = [
+    [{ title: 'Suhu udara', unit: '°C', color: 'var(--ds-data-temp)', minSpan: 2, low: rules?.tempMin ?? null, high: rules?.tempMax ?? null, words: { high: 'Terlalu panas', low: 'Terlalu dingin' } }, 'temperatureC'],
+    [{ title: 'Kelembapan udara', unit: '%', color: 'var(--ds-data-humidity)', minSpan: 10, clamp: [0, 100], low: rules?.humMin ?? null, high: rules?.humMax ?? null, words: { high: 'Terlalu lembap', low: 'Terlalu kering' } }, 'humidityPercent'],
+  ];
+
   return <div className="page-stack monitor-dashboard">
     <section className="environment-masthead monitor-environment" aria-label="Ringkasan sensor kandang">
       <Environment model={model} caption={model.coopName} />
       <div className="environment-statuses"><Status icon="activity" title="Koneksi" label={model.connectionLabel} active={model.online} /><Status icon="water" title="Pompa air" label={model.pumpLabel} /></div>
     </section>
-    <section className="monitor-trend-section"><SectionHeading title="Tren lingkungan kandang" detail="Pembacaan sensor selama 30 menit terakhir." />
-      <div className="trend-grid"><Trend title="Suhu udara" series={temperature} unit="°C" color="var(--ds-data-temp)" /><Trend title="Kelembapan udara" series={humidity} unit="%" color="var(--ds-data-humidity)" /></div>
+    <section className="monitor-trend-section">
+      <div className="trend-section-head">
+        <SectionHeading title="Tren lingkungan kandang" detail={`Rata-rata per ${TREND_RANGES[range].bucketS >= 600 ? `${TREND_RANGES[range].bucketS / 60} menit` : 'menit'}, ${TREND_RANGES[range].label} terakhir.`} />
+        <div className="trend-range" role="group" aria-label="Rentang waktu">
+          {(Object.keys(TREND_RANGES) as TrendRange[]).map((r) => <button key={r} type="button" className={r === range ? 'is-active' : ''} aria-pressed={r === range} onClick={() => setRange(r)}>{TREND_RANGES[r].label}</button>)}
+        </div>
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="trend-grid">
+        {data ? specs.map(([spec, key]) => <Trend key={key} spec={spec} points={trendPoints(data.points, key)} from={data.from} to={data.to} range={data.range} now={live?.[key] ?? null} />)
+          : specs.map(([spec]) => <article key={spec.title} className="trend-card"><div className="trend-card-head"><h3>{spec.title}</h3></div><p className="trend-empty">Memuat data…</p></article>)}
+      </div>
     </section>
     <section className="surface-card monitor-summary"><SectionHeading title="Perangkat kandang" detail="Status terakhir yang dilaporkan perangkat." />
       <div className="device-status-list monitor-device-list">

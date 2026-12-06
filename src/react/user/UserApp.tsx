@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, Navigate, useLocation } from 'react-router-dom';
-import { api, ApiError, type ActivityItem, type Alert, type CoopSummary, type Dashboard, type TelemetryPoint, type User } from '../../api.ts';
+import { api, ApiError, type ActivityItem, type Alert, type CoopSummary, type Dashboard, type User } from '../../api.ts';
 import { describeActivity, unseenFromOthers } from '../../activity.ts';
 import { describeAlert } from '../../alerts.ts';
-import { ACTUATOR_OF, getDashboardModel, normalizePage, toChartSeries, type ControlKey } from '../../state.ts';
+import { ACTUATOR_OF, getDashboardModel, normalizePage, type ControlKey } from '../../state.ts';
 import { attachScrollReveal } from '../../scroll-reveal.ts';
 import { attachFeatureEntryCards, shouldPlayFeatureEntry } from '../../feature-entry.ts';
 import { hydrateLottie } from '../../lottie.ts';
@@ -32,8 +32,8 @@ const PAGES = ALL_PAGES.filter((p) => p.id !== 'camera' || FEATURES.camera);
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-interface CoopData { dashboard: Dashboard | null; history: TelemetryPoint[]; activity: ActivityItem[] | null; alerts: Alert[]; error: string }
-const NO_DATA: CoopData = { dashboard: null, history: [], activity: null, alerts: [], error: '' };
+interface CoopData { dashboard: Dashboard | null; activity: ActivityItem[] | null; alerts: Alert[]; error: string }
+const NO_DATA: CoopData = { dashboard: null, activity: null, alerts: [], error: '' };
 const seenKey = (userId: string, coopId: string) => `smart-poultry-activity-seen:${userId}:${coopId}`;
 function readSeen(key: string) { try { return window.localStorage.getItem(key); } catch { return null; } }
 function writeSeen(key: string, at: string) { try { window.localStorage.setItem(key, at); } catch { /* mode privat */ } }
@@ -85,11 +85,11 @@ function App() {
 
   const loadCoop = useCallback(async (id: string) => {
     try {
-      const [dashboard, telemetry, activity, alerts] = await Promise.all([
-        api.dashboard(id), api.telemetry(id, new Date(Date.now() - 30 * 60_000)), api.activity(id), api.alerts(id, 'all', 20),
+      const [dashboard, activity, alerts] = await Promise.all([
+        api.dashboard(id), api.activity(id), api.alerts(id, 'all', 20),
       ]);
       if (wanted.current !== id) return;
-      setData({ dashboard, history: telemetry.points, activity: activity.items, alerts: alerts.alerts, error: '' });
+      setData({ dashboard, activity: activity.items, alerts: alerts.alerts, error: '' });
       // peringatan yang baru muncul sejak muatan sebelumnya -> beri tahu sekali
       const knownA = knownAlerts.current;
       const opened = alerts.alerts.filter((a) => !a.resolvedAt && knownA?.coopId === id && !knownA.ids.has(a.id));
@@ -192,7 +192,7 @@ function App() {
 
   return <>
     <Shell
-      pageId={pageId} user={user} coops={coops} coopId={coopId} data={data} time={time} pending={pending} run={run} notify={notify} logout={logout}
+      pageId={pageId} user={user} coops={coops} coopId={coopId} data={data} time={time} pending={pending} run={run} notify={notify} logout={logout} handleError={handleError}
       reload={() => loadCoop(coopId)}
       pickCoop={(id) => { setData(NO_DATA); setCoopId(id); }}
       saveUser={(next) => { setUser(next); notify('Profil disimpan.'); }}
@@ -204,10 +204,10 @@ function App() {
 interface ShellProps {
   pageId: string; user: User; coops: CoopSummary[]; coopId: string; data: CoopData; time: TimeTheme;
   pending: ReadonlySet<ControlKey>; run: RunCommand; notify: (text: string) => void; logout: () => void;
-  pickCoop: (id: string) => void; saveUser: (user: User) => void; reload: () => Promise<void>;
+  pickCoop: (id: string) => void; saveUser: (user: User) => void; reload: () => Promise<void>; handleError: (error: unknown) => string;
 }
 
-function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, logout, pickCoop, saveUser, reload }: ShellProps) {
+function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, logout, pickCoop, saveUser, reload, handleError }: ShellProps) {
   const page = PAGES.find((p) => p.id === pageId)!;
   const model = getDashboardModel(user.name, data.dashboard);
   const main = useRef<HTMLElement>(null);
@@ -255,7 +255,7 @@ function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, 
           : <Empty icon="info" title={data.error ? 'Data belum dapat dimuat' : 'Belum ada kandang'} detail={data.error || 'Minta admin menautkan akun ini ke sebuah kandang.'} />}
       </section></div>;
     }
-    if (pageId === 'monitor') return <Monitor model={model} temperature={toChartSeries(data.history, 'temperatureC')} humidity={toChartSeries(data.history, 'humidityPercent')} />;
+    if (pageId === 'monitor') return <Monitor key={coopId} model={model} live={data.dashboard.telemetry} coopId={coopId} onError={handleError} />;
     if (pageId === 'notifications') return <Notifications activity={data.activity} alerts={data.alerts} meId={user.id} coopName={data.dashboard.coop.name} />;
     if (pageId === 'eggs') return <Eggs key={coopId} coopId={coopId} dashboard={data.dashboard} notify={notify} reloadDashboard={reload} />;
     if (pageId === 'controls') return <Controls key={coopId} model={model} actuators={data.dashboard.actuators} pending={pending} run={run} notify={notify} />;
