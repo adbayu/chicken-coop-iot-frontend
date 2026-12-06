@@ -550,3 +550,13 @@ button[hidden] { display: none !important; }
   .trend-tick { font-size: 18px; }
   .trend-limit-text { font-size: 17px; }
 }
+
+/* Ajakan menyalakan notifikasi perangkat */
+.notify-optin { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; }
+.notify-optin h2 { margin: 0 0 4px; font-size: 16px; }
+.notify-optin p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.notify-optin-icon { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 12px; background: var(--surface-muted); }
+@media (max-width: 520px) {
+  .notify-optin { grid-template-columns: auto 1fr; }
+  .notify-optin .primary-button { grid-column: 1 / -1; }
+}

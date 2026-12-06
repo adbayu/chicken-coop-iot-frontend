@@ -9,6 +9,7 @@ import { Empty, Icon, Lottie, SectionHeading, StatePill } from './ui.tsx';
 import { useAutoVolume } from '../useAutoVolume.ts';
 import { ShareMenu } from './Share.tsx';
 import { coopStatusText } from '../../share-text.ts';
+import { notifyPermission, requestNotifyPermission, type NotifyPermission } from '../../system-notify.ts';
 
 type Model = ReturnType<typeof getDashboardModel>;
 const on = (label: string) => label === 'Menyala';
@@ -247,6 +248,7 @@ export function Camera() {
 export function Notifications({ activity, alerts, meId, coopName }: { activity: ActivityItem[] | null; alerts: Alert[]; meId: string; coopName: string }) {
   const when = (iso: string) => new Date(iso).toLocaleString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   return <div className="page-stack">
+    <DeviceNotify />
     <section className="surface-card notifications-card"><SectionHeading title="Peringatan kandang" detail="Suhu, kelembapan, dan perangkat offline. Batasnya diatur admin." />
       {alerts.length ? <AlertCards alerts={alerts} /> : <Empty icon="bell" title="Semua aman" detail="Belum ada peringatan untuk kandang ini." />}
     </section>
@@ -261,6 +263,19 @@ export function Notifications({ activity, alerts, meId, coopName }: { activity: 
           </li>;
         })}</ol>}
   </section></div>;
+}
+
+/** Ajak pengguna menyalakan notifikasi sistem. Hilang sendiri setelah diizinkan. */
+function DeviceNotify() {
+  const [permission, setPermission] = useState<NotifyPermission>(notifyPermission);
+  if (permission === 'granted' || permission === 'unsupported') return null;
+  const denied = permission === 'denied';
+  return <section className="surface-card notify-optin" aria-live="polite">
+    <span className="notify-optin-icon"><Icon name="bell" /></span>
+    <div><h2>{denied ? 'Notifikasi perangkat diblokir' : 'Dapat kabar walau aplikasi tidak dibuka'}</h2>
+      <p>{denied ? 'Izinkan notifikasi untuk situs ini di pengaturan browser, lalu muat ulang halaman.' : 'Peringatan suhu, kelembapan, perangkat offline, dan aktivitas anggota akan muncul di layar HP atau komputer selama aplikasi masih terbuka di latar belakang.'}</p></div>
+    {!denied && <button className="primary-button" type="button" onClick={() => void requestNotifyPermission().then(setPermission)}>Aktifkan</button>}
+  </section>;
 }
 
 export function Profile({ user, onSaved, onLogout }: { user: User; onSaved: (user: User) => void; onLogout: () => void }) {
