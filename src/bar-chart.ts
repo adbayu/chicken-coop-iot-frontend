@@ -1,14 +1,23 @@
 /** Perhitungan grafik batang tren suhu/kelembapan (murni, tanpa DOM).
  *
- *  Mendukung dua mode:
- *  - mode "jam"  : jendela 1 jam, batang per 10 menit (6 batang)
- *  - mode "hari" : jendela 1 hari, batang per jam (24 batang)
+ *  Tiga tingkat status, bukan dua:
+ *  - `normal`  : di dalam rentang aman
+ *  - `warn`    : mendekati batas (dalam zona waspada di tepi rentang aman)
+ *  - `high` / `low` : sudah melewati batas
  *
- *  Jendela bisa digeser (swipe) ke belakang; `offset` 0 = paling baru.
+ *  Zona waspada (`WARN_BAND`) adalah porsi rentang aman di dekat tiap batas.
+ *  Untuk suhu 22–32 °C dengan band 10%, zona waspada = 31–32 °C (atas) dan
+ *  22–23 °C (bawah). Jadi "mendekati batas" benar-benar bisa terjadi.
  */
 import type { TelemetryPoint } from './api.ts';
 
 export type BarMode = 'jam' | 'hari';
+
+/** Porsi rentang aman yang dianggap "mendekati batas". */
+export const WARN_BAND = 0.1;
+
+/** Batas minimum lebar zona waspada dalam satuan nilai (agar tidak terlalu tipis). */
+const WARN_MIN_ABS = { temperatureC: 0.5, humidityPercent: 2 } as const;
 
 export interface BarModeSpec {
   label: string;
@@ -20,12 +29,10 @@ export interface BarModeSpec {
   slots: number;
   /** label sumbu X per batang */
   tick: (d: Date) => string;
-  /** judul jendela */
-  title: (from: Date, to: Date) => string;
 }
 
 const p2 = (n: number) => String(n).padStart(2, '0');
-const hhmm = (d: Date) => `${p2(d.getHours())}.${p2(d.getMinutes())}`;
+export const hhmm = (d: Date) => `${p2(d.getHours())}.${p2(d.getMinutes())}`;
 const hh = (d: Date) => `${p2(d.getHours())}.00`;
 
 export const BAR_MODES: Record<BarMode, BarModeSpec> = {
@@ -35,25 +42,15 @@ export const BAR_MODES: Record<BarMode, BarModeSpec> = {
     bucketMs: 10 * 60_000,
     slots: 6,
     tick: hhmm,
-    title: (from, to) => `${hhmm(from)}–${hhmm(to)}`,
   },
   hari: {
-    label: 'Per hari',
+    label: 'Harian',
     windowMs: 24 * 60 * 60_000,
     bucketMs: 60 * 60_000,
     slots: 24,
     tick: hh,
-    title: (from, to) => `${hhmm(from)}–${hhmm(to)}`,
   },
 };
-
-/** Awal jendela untuk offset tertentu (0 = jendela paling baru). */
-export function windowFor(mode: BarMode, offset: number, now = Date.now()) {
-  const spec = BAR_MODES[mode];
-  // jendela dirapatkan ke kelipatan bucket supaya batang tidak bergeser separuh
-  const end = Math.floor(now / spec.bucketMs) * spec.bucketMs - offset * spec.windowMs;
-  return { from: end - spec.windowMs, to: end };
-}
 
 export interface Bar {
   /** awal bucket */
@@ -68,7 +65,7 @@ export interface Bar {
   span: string;
 }
 
-export type BarLevel = 'normal' | 'high' | 'low' | 'unknown';
+export type BarLevel = 'normal' | 'warn' | 'high' | 'low' | 'unknown';
 
 /** Rata-rata per bucket. Bucket kosong tetap muncul (v = null) agar sumbu stabil. */
 export function buildBars(
@@ -105,11 +102,58 @@ export function buildBars(
   });
 }
 
-export function barLevel(v: number | null, low: number | null, high: number | null): BarLevel {
+export interface WarnZones { lowWarn: number | null; highWarn: number | null }
+
+/**
+ * Ambang zona waspada. `lowWarn` adalah nilai mulai waspada di dekat batas
+ * bawah, `highWarn` nilai mulai waspada di dekat batas atas.
+ */
+export function warnZones(
+  low: number | null,
+  high: number | null,
+  kind: 'temperatureC' | 'humidityPercent',
+): WarnZones {
+  if (low == null || high == null || high <= low) return { lowWarn: null, highWarn: null };
+  const span = high - low;
+  const band = Math.max(span * WARN_BAND, WARN_MIN_ABS[kind]);
+  const safeBand = Math.min(band, span / 2);
+  return { lowWarn: low + safeBand, highWarn: high - safeBand };
+}
+
+/** Tingkat satu nilai terhadap batas aman, termasuk zona waspada. */
+export function barLevel(
+  v: number | null,
+  low: number | null,
+  high: number | null,
+  kind: 'temperatureC' | 'humidityPercent' = 'temperatureC',
+): BarLevel {
   if (v == null) return 'unknown';
   if (high != null && v > high) return 'high';
   if (low != null && v < low) return 'low';
+  const { lowWarn, highWarn } = warnZones(low, high, kind);
+  if (highWarn != null && v >= highWarn) return 'warn';
+  if (lowWarn != null && v <= lowWarn) return 'warn';
   return 'normal';
+}
+
+/** Ringkasan jumlah batang per tingkat, untuk badge di kepala kartu. */
+export interface LevelCounts { normal: number; warn: number; bad: number; empty: number }
+
+export function levelCounts(
+  bars: Bar[],
+  low: number | null,
+  high: number | null,
+  kind: 'temperatureC' | 'humidityPercent',
+): LevelCounts {
+  const out: LevelCounts = { normal: 0, warn: 0, bad: 0, empty: 0 };
+  for (const b of bars) {
+    const lvl = barLevel(b.v, low, high, kind);
+    if (lvl === 'unknown') out.empty += 1;
+    else if (lvl === 'warn') out.warn += 1;
+    else if (lvl === 'high' || lvl === 'low') out.bad += 1;
+    else out.normal += 1;
+  }
+  return out;
 }
 
 export interface BarStats { min: number; max: number; avg: number; count: number }
@@ -123,4 +167,18 @@ export function barStats(bars: Bar[]): BarStats | null {
     avg: Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10,
     count: vals.length,
   };
+}
+
+/** Label manusiawi untuk satu tingkat. */
+export function levelLabel(
+  level: BarLevel,
+  words: { high: string; low: string },
+): string {
+  switch (level) {
+    case 'high': return words.high;
+    case 'low': return words.low;
+    case 'warn': return 'Mendekati batas';
+    case 'normal': return 'Normal';
+    default: return 'Tidak ada data';
+  }
 }

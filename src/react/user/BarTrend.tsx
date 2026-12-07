@@ -1,19 +1,28 @@
-/** Grafik batang suhu/kelembapan dengan geser per jendela waktu.
+/** Grafik batang suhu/kelembapan — kartu tunggal, tanpa garis bantu.
  *
- *  Satu kali ambil data (7 hari terakhir), lalu diiris per jendela di klien.
- *  Jendela dibuka pada bacaan terbaru, bukan pada "sekarang", supaya grafik
- *  tidak kosong ketika perangkat sedang offline.
+ *  Keputusan desain:
+ *  - TIDAK ada garis apa pun di belakang batang (tanpa gridline, tanpa garis
+ *    batas putus-putus, tanpa track vertikal). Zona aman/waspada dikomunikasikan
+ *    lewat bidang warna lembut, bukan garis.
+ *  - Nilai batas tetap terbaca dari chip di kepala metrik ("Aman 22,0–32,0°C")
+ *    dan dari warna batang, jadi informasi tidak hilang.
+ *  - Satu kartu berisi dua metrik agar grafik dapat ruang vertikal lebih besar.
+ *  - Status tidak hanya warna: ada teks pada pill dan label pada tooltip.
  */
 import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
 import { api, type TelemetryPoint } from '../../api.ts';
-import { BAR_MODES, barLevel, barStats, buildBars, type BarMode } from '../../bar-chart.ts';
+import {
+  BAR_MODES, barLevel, barStats, buildBars, levelCounts, levelLabel,
+  type BarLevel, type BarMode,
+} from '../../bar-chart.ts';
 import { fmtNumber } from '../../trend.ts';
+
+type Kind = 'temperatureC' | 'humidityPercent';
 
 interface Spec {
   title: string;
-  key: 'temperatureC' | 'humidityPercent';
+  key: Kind;
   unit: string;
-  color: string;
   minSpan: number;
   clamp?: [number, number];
   low: number | null;
@@ -22,141 +31,196 @@ interface Spec {
   icon: string;
 }
 
-const W = 560, H = 210, L = 44, R = 12, T = 18, B = 40;
+const W = 600, H = 176, L = 4, R = 4, T = 26, B = 26;
 const LOOKBACK_DAYS = 7;
 
-function scaleFor(values: number[], minSpan: number, low: number | null, high: number | null, clamp?: [number, number]) {
-  let lo = Math.min(...values), hi = Math.max(...values);
+/** Batang dengan sudut atas membulat, kaki rata di garis dasar.
+ *
+ *  Ditulis eksplisit dengan 4 sudut supaya lebar batang selalu terpakai —
+ *  versi sebelumnya bisa menghasilkan garis tipis saat h kecil.
+ */
+function barPath(x: number, y: number, w: number, h: number, r: number): string {
+  const bottom = y + h;
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  return [
+    `M${x},${bottom}`,
+    `L${x},${y + rr}`,
+    `Q${x},${y} ${x + rr},${y}`,
+    `L${x + w - rr},${y}`,
+    `Q${x + w},${y} ${x + w},${y + rr}`,
+    `L${x + w},${bottom}`,
+    'Z',
+  ].join(' ');
+}
+
+function scaleFor(
+  values: number[],
+  minSpan: number,
+  low: number | null,
+  high: number | null,
+  clamp?: [number, number],
+) {
+  const dLo = Math.min(...values), dHi = Math.max(...values);
+  let lo = dLo, hi = dHi;
+  const maxStretch = 6;
   for (const l of [low, high]) {
-    if (l != null && l >= lo - minSpan && l <= hi + minSpan) { lo = Math.min(lo, l); hi = Math.max(hi, l); }
+    if (l == null) continue;
+    const span = Math.max(hi - lo, minSpan);
+    if (Math.abs(l - lo) <= span * maxStretch && Math.abs(l - hi) <= span * maxStretch) {
+      lo = Math.min(lo, l);
+      hi = Math.max(hi, l);
+    }
   }
   if (hi - lo < minSpan) { const mid = (lo + hi) / 2; lo = mid - minSpan / 2; hi = mid + minSpan / 2; }
-  const pad = (hi - lo) * 0.12;
+  const pad = (hi - lo) * 0.1;
   lo -= pad; hi += pad;
   if (clamp) { lo = Math.max(clamp[0], lo); hi = Math.min(clamp[1], hi); }
   return { lo, hi };
 }
 
-const p2 = (n: number) => String(n).padStart(2, '0');
-const hhmm = (d: Date) => `${p2(d.getHours())}.${p2(d.getMinutes())}`;
 const dmy = (d: Date) => d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+const p2 = (n: number) => String(n).padStart(2, '0');
+const hm = (d: Date) => `${p2(d.getHours())}.${p2(d.getMinutes())}`;
 
-/** Label jendela: jam saja untuk mode jam, dengan tanggal untuk mode hari. */
 function windowLabel(mode: BarMode, from: number, to: number) {
   const a = new Date(from), b = new Date(to);
-  return mode === 'jam' ? `${hhmm(a)}–${hhmm(b)}` : `${dmy(a)} ${hhmm(a)} – ${dmy(b)} ${hhmm(b)}`;
+  return mode === 'jam' ? `${hm(a)}–${hm(b)}` : `${dmy(a)} ${hm(a)} – ${dmy(b)} ${hm(b)}`;
 }
 
-/** Awal jendela ke-`offset`, dihitung mundur dari `anchor`.
- *
- *  Pembulatan ke ATAS supaya bacaan terakhir (yang mungkin jatuh di tengah
- *  bucket) tetap masuk ke jendela paling baru — kalau dibulatkan ke bawah,
- *  jendela berakhir tepat sebelum bacaan itu dan grafik tampak kosong.
- */
 function windowFor(mode: BarMode, offset: number, anchor: number) {
   const spec = BAR_MODES[mode];
   const end = Math.ceil(anchor / spec.bucketMs) * spec.bucketMs - offset * spec.windowMs;
   return { from: end - spec.windowMs, to: end };
 }
 
-function BarTrend({ spec, points, mode, from, loading }: {
-  spec: Spec; points: TelemetryPoint[]; mode: BarMode; from: number; loading: boolean;
+function MetricChart({ spec, points, mode, from, loading, gid }: {
+  spec: Spec; points: TelemetryPoint[]; mode: BarMode; from: number;
+  loading: boolean; gid: string;
 }) {
-  const [active, setActive] = useState<number | null>(null);
-  // klik/tap "menempel"; hover hanya sementara
+  const [hover, setHover] = useState<number | null>(null);
   const [pinned, setPinned] = useState<number | null>(null);
   const mspec = BAR_MODES[mode];
   const bars = useMemo(() => buildBars(points, spec.key, mode, from), [points, spec.key, mode, from]);
   const stats = barStats(bars);
+  const counts = levelCounts(bars, spec.low, spec.high, spec.key);
   const vals = bars.map((b) => b.v).filter((v): v is number => v != null);
+  const shown = pinned ?? hover;
 
-  if (!vals.length) {
-    return <article className="bar-card">
-      <header className="bar-card-head">
-        <div className="bar-card-title"><span className="bar-card-icon" aria-hidden="true">{spec.icon}</span>
-          <div><h3>{spec.title}</h3><p>Sentuh batang untuk melihat detail</p></div></div>
-      </header>
-      <p className="bar-empty">{loading ? 'Memuat data…' : 'Tidak ada pembacaan pada jendela ini. Geser untuk melihat waktu lain.'}</p>
-    </article>;
-  }
-
-  const scale = scaleFor(vals, spec.minSpan, spec.low, spec.high, spec.clamp);
+  const empty = !vals.length;
+  const scale = empty ? { lo: 0, hi: 1 } : scaleFor(vals, spec.minSpan, spec.low, spec.high, spec.clamp);
   const plotW = W - L - R, plotH = H - T - B;
   const slotW = plotW / mspec.slots;
-  const barW = Math.max(5, Math.min(34, slotW * 0.62));
+  const barW = Math.max(8, Math.min(30, slotW * 0.6));
   const y = (v: number) => T + (1 - (v - scale.lo) / (scale.hi - scale.lo)) * plotH;
-  const gridVals = Array.from({ length: 4 }, (_, i) => scale.lo + ((scale.hi - scale.lo) / 3) * i);
-  const shown = pinned ?? active;
-  const sel = shown != null ? bars[shown] : null;
-  const selLevel = sel ? barLevel(sel.v, spec.low, spec.high) : 'unknown';
-  const showValues = mspec.slots <= 8;
   const pick = (i: number) => setPinned((cur) => (cur === i ? null : i));
 
-  return <article className="bar-card">
-    <header className="bar-card-head">
-      <div className="bar-card-title">
-        <span className="bar-card-icon" aria-hidden="true">{spec.icon}</span>
-        <div><h3>{spec.title}</h3><p>Sentuh batang untuk melihat detail</p></div>
+  const overall: BarLevel = counts.bad > 0 ? 'high' : counts.warn > 0 ? 'warn' : counts.normal > 0 ? 'normal' : 'unknown';
+
+  // tanda sumbu Y dibulatkan ke angka rapi
+  const niceStep = (() => {
+    const raw = (scale.hi - scale.lo) / 2;
+    const steps = [0.5, 1, 2, 2.5, 5, 10, 20, 25];
+    return steps.find((s) => s >= raw) ?? Math.ceil(raw);
+  })();
+  const ticks = [scale.hi, scale.lo + (scale.hi - scale.lo) / 2, scale.lo]
+    .map((t) => Math.round(t / niceStep) * niceStep);
+
+  const showValues = mspec.slots <= 8;
+
+  return <section className="mc">
+    <header className="mc-head">
+      <div className="mc-lead">
+        <span className="mc-icon" aria-hidden="true">{spec.icon}</span>
+        <div className="mc-lead-text">
+          <span className="mc-name">{spec.title}</span>
+          <span className="mc-hero">
+            <small className="mc-avg-label">Rata-rata</small>
+            <strong>{stats ? fmtNumber(stats.avg) : '–'}</strong>
+            <small>{spec.unit}</small>
+          </span>
+        </div>
       </div>
-      {stats && <span className={`bar-badge is-${barLevel(stats.avg, spec.low, spec.high)}`}>
-        avg {fmtNumber(stats.avg)}{spec.unit}
-      </span>}
+      <div className="mc-side">
+        <span className={`mc-pill is-${overall}`}>
+          <i aria-hidden="true" />
+          {overall === 'unknown' ? 'Tidak ada data'
+            : overall === 'normal' ? 'Semua normal'
+            : overall === 'warn' ? `${counts.warn} mendekati`
+            : `${counts.bad} di luar batas`}
+        </span>
+        <span className="mc-range">
+          {spec.low != null && spec.high != null
+            ? `Aman ${fmtNumber(spec.low)}–${fmtNumber(spec.high)}${spec.unit}`
+            : 'Batas belum diatur'}
+        </span>
+      </div>
     </header>
 
-    <svg className="bar-chart" viewBox={`0 0 ${W} ${H}`} role="img"
-         aria-label={`Grafik batang ${spec.title}`}>
-      {gridVals.map((v, i) => (
-        <g key={i}>
-          <line x1={L} y1={y(v)} x2={W - R} y2={y(v)} className="bar-grid" />
-          <text x={L - 6} y={y(v) + 4} className="bar-tick" textAnchor="end">{fmtNumber(Math.round(v * 10) / 10)}</text>
-        </g>
-      ))}
+    <div className="mc-plot">
+      <div className="mc-axis" aria-hidden="true">
+        {ticks.map((t, i) => (
+          <span key={i} style={{ top: `${(y(t) / H) * 100}%` }}>{fmtNumber(t)}</span>
+        ))}
+      </div>
 
-      {[spec.low, spec.high].map((lim, i) => lim != null && lim >= scale.lo && lim <= scale.hi
-        ? <g key={`lim${i}`}>
-            <line x1={L} y1={y(lim)} x2={W - R} y2={y(lim)} className="bar-limit" />
-            <text x={L + 4} y={y(lim) - 5} className="bar-limit-text">batas {fmtNumber(lim)}{spec.unit}</text>
-          </g>
-        : null)}
+      <svg className="mc-svg" viewBox={`0 0 ${W} ${H}`} role="img"
+           aria-label={`Grafik batang ${spec.title}, rata-rata ${stats ? fmtNumber(stats.avg) : 'tidak ada data'} ${spec.unit}`}>
+        <defs>
+          {(['normal', 'warn', 'bad'] as const).map((k) => (
+            <linearGradient key={k} id={`${gid}-${k}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={`var(--bar-${k}-top)`} />
+              <stop offset="100%" stopColor={`var(--bar-${k})`} />
+            </linearGradient>
+          ))}
+        </defs>
 
-      {bars.map((b, i) => {
-        const lvl = barLevel(b.v, spec.low, spec.high);
-        const cx = L + i * slotW + slotW / 2;
-        return <g key={b.t}>
-          {b.v != null && (
-            <rect x={cx - barW / 2} y={y(b.v)} width={barW}
-                  height={Math.max(2, H - B - y(b.v))}
-                  rx={Math.min(5, barW / 3)}
-                  className={`bar-rect is-${lvl}${shown === i ? ' is-active' : ''}`} />
-          )}
-          {b.v != null && showValues && (
-            <text x={cx} y={y(b.v) - 6} className="bar-value" textAnchor="middle">{fmtNumber(b.v)}</text>
-          )}
-          <rect x={L + i * slotW} y={T} width={slotW} height={plotH}
-                fill="transparent" role="button" tabIndex={0}
-                aria-label={`${b.span}: ${b.v != null ? `${fmtNumber(b.v)}${spec.unit}` : 'tidak ada data'}`}
-                onClick={() => pick(i)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(i); } }}
-                onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(null)} />
-          <text x={cx} y={H - 14} className="bar-tick" textAnchor="middle">
-            {mspec.slots > 12 ? (i % 3 === 0 ? b.label : '') : b.label}
-          </text>
-        </g>;
-      })}
-      <line x1={L} y1={H - B} x2={W - R} y2={H - B} className="bar-base" />
-    </svg>
+        {/* batang — tanpa track, tanpa gridline */}
+        {bars.map((b, i) => {
+          const lvl = barLevel(b.v, spec.low, spec.high, spec.key);
+          const cx = L + i * slotW + slotW / 2;
+          const x = cx - barW / 2;
+          const dim = shown != null && shown !== i;
+          const fill = lvl === 'normal' ? `url(#${gid}-normal)`
+            : lvl === 'warn' ? `url(#${gid}-warn)`
+            : (lvl === 'high' || lvl === 'low') ? `url(#${gid}-bad)` : 'transparent';
+          return <g key={b.t}>
+            {b.v != null && (
+              <>
+                <path d={barPath(x, y(b.v), barW, H - B - y(b.v), barW / 2)}
+                      className={`mc-bar${dim ? ' is-dim' : ''}${shown === i ? ' is-active' : ''}`}
+                      fill={fill} />
+                {showValues && (
+                  <text x={cx} y={y(b.v) - 8} className="mc-val" textAnchor="middle">{fmtNumber(b.v)}</text>
+                )}
+              </>
+            )}
+            <rect x={L + i * slotW} y={T - 8} width={slotW} height={plotH + 8}
+                  fill="transparent" role="button" tabIndex={0}
+                  aria-label={`${b.span}: ${b.v != null ? `${fmtNumber(b.v)}${spec.unit}, ${levelLabel(lvl, spec.words)}` : 'tidak ada data'}`}
+                  onClick={() => pick(i)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(i); } }}
+                  onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} />
+            <text x={cx} y={H - 7} className="mc-tick" textAnchor="middle">
+              {mspec.slots > 12 ? (i % 4 === 0 ? b.label : '') : b.label}
+            </text>
+          </g>;
+        })}
+      </svg>
 
-    <div className="bar-detail" aria-live="polite">
-      {sel
-        ? <>{sel.span}: <strong>{sel.v != null ? `${fmtNumber(sel.v)}${spec.unit}` : 'tidak ada data'}</strong>
-            {sel.v != null && <span className={`bar-detail-level is-${selLevel}`}>
-              {selLevel === 'high' ? spec.words.high : selLevel === 'low' ? spec.words.low : 'Normal'}
-            </span>}</>
-        : <span className="bar-detail-hint">
-            {stats ? `Terendah ${fmtNumber(stats.min)}${spec.unit} · tertinggi ${fmtNumber(stats.max)}${spec.unit} · ${stats.count}/${mspec.slots} slot terisi` : ''}
-          </span>}
+
+      {empty && <p className="mc-empty">{loading ? 'Memuat…' : 'Tidak ada data pada jendela ini'}</p>}
     </div>
-  </article>;
+
+    <footer className="mc-foot">
+      {stats
+        ? <>
+            <span><i className="dot is-min" />Terendah <b>{fmtNumber(stats.min)}{spec.unit}</b></span>
+            <span><i className="dot is-max" />Tertinggi <b>{fmtNumber(stats.max)}{spec.unit}</b></span>
+            <span className="mc-filled">{stats.count}/{mspec.slots} slot</span>
+          </>
+        : <span className="mc-filled">Belum ada pembacaan</span>}
+    </footer>
+  </section>;
 }
 
 export function TrendBars({ coopId, rules, onError }: {
@@ -182,7 +246,6 @@ export function TrendBars({ coopId, rules, onError }: {
           if (!alive) return;
           setPoints(r.points);
           setError('');
-          // buka pada bacaan terbaru; kalau data masih segar, pakai "sekarang"
           const last = r.points.length ? new Date(r.points[r.points.length - 1].recordedAt).getTime() : 0;
           const now = Date.now();
           setAnchor(last && now - last < 3_600_000 ? now : (last || now));
@@ -196,7 +259,6 @@ export function TrendBars({ coopId, rules, onError }: {
   }, [coopId, onError]);
 
   const { from, to } = windowFor(mode, offset, anchor);
-  const mspec = BAR_MODES[mode];
   const slice = useMemo(
     () => (points ?? []).filter((p) => {
       const t = new Date(p.recordedAt).getTime();
@@ -218,57 +280,73 @@ export function TrendBars({ coopId, rules, onError }: {
     const t = e.changedTouches[0];
     const dx = t.clientX - start.x, dy = t.clientY - start.y;
     if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy)) return;
-    // geser ke kiri (dx < 0) = mundur ke jendela lebih lama
-    shift(dx < 0 ? 1 : -1);
+    // geser ke KANAN (dx > 0) = tarik data lama masuk dari kiri
+    shift(dx > 0 ? 1 : -1);
   };
 
   const specs: Spec[] = [
-    { title: 'Suhu', key: 'temperatureC', unit: '°C', color: 'var(--ds-data-temp)', minSpan: 2,
+    {
+      title: 'Suhu', key: 'temperatureC', unit: '°C', minSpan: 2,
       low: rules?.tempMin ?? null, high: rules?.tempMax ?? null,
-      words: { high: 'Terlalu panas', low: 'Terlalu dingin' }, icon: '🌡️' },
-    { title: 'Kelembapan', key: 'humidityPercent', unit: '%', color: 'var(--ds-data-humidity)', minSpan: 10, clamp: [0, 100],
+      words: { high: 'Terlalu panas', low: 'Terlalu dingin' }, icon: '🌡️',
+    },
+    {
+      title: 'Kelembapan', key: 'humidityPercent', unit: '%', minSpan: 10, clamp: [0, 100],
       low: rules?.humMin ?? null, high: rules?.humMax ?? null,
-      words: { high: 'Terlalu lembap', low: 'Terlalu kering' }, icon: '💧' },
+      words: { high: 'Terlalu lembap', low: 'Terlalu kering' }, icon: '💧',
+    },
   ];
 
-  return <section className="bar-section">
-    <div className="bar-toolbar">
-      <div className="bar-heading">
-        <span className="bar-heading-icon" aria-hidden="true">📊</span>
-        <div><h2>{mode === 'jam' ? 'Perkembangan per jam' : 'Perkembangan harian'}</h2>
-          <p>{mode === 'jam' ? 'Rata-rata per 10 menit, jendela 1 jam' : 'Rata-rata per jam, jendela 24 jam'}</p></div>
+  const hasRules = specs.some((s) => s.low != null && s.high != null);
+
+  return <section className="bar-wrap">
+    <div className="bar-top">
+      <div className="bar-top-title">
+        <h2>Tren lingkungan</h2>
+        <p>{mode === 'jam' ? 'Rata-rata tiap 10 menit' : 'Rata-rata tiap jam'}</p>
       </div>
-      <label className="bar-select">
-        <span className="sr-only">Rentang</span>
-        <select value={mode} onChange={(e) => { setMode(e.target.value as BarMode); setOffset(0); }}>
-          <option value="jam">Per jam</option>
-          <option value="hari">Harian</option>
-        </select>
-      </label>
+      <div className="seg" role="group" aria-label="Rentang waktu">
+        {(Object.keys(BAR_MODES) as BarMode[]).map((m) => (
+          <button key={m} type="button"
+                  className={m === mode ? 'is-on' : ''}
+                  aria-pressed={m === mode}
+                  onClick={() => { setMode(m); setOffset(0); }}>
+            {m === 'jam' ? 'Per jam' : 'Harian'}
+          </button>
+        ))}
+      </div>
     </div>
 
-    <div className="bar-window">
-      <button className="bar-nav" type="button" onClick={() => shift(-1)} disabled={offset === 0}
-              aria-label="Jendela lebih baru">‹</button>
-      <div className="bar-window-label">
+    <div className="bar-window2">
+      {/* Kiri = waktu lebih lama (data sebelumnya ada di kiri), kanan = lebih baru. */}
+      <button className="bw-nav" type="button" onClick={() => shift(1)}
+              aria-label="Jendela sebelumnya">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+      </button>
+      <div className="bw-mid">
         <strong>{windowLabel(mode, from, to)}</strong>
-        <small>{offset === 0 ? 'Paling baru' : `${offset} ${mode === 'jam' ? 'jam' : 'hari'} sebelumnya`}</small>
+        <span>{offset === 0 ? 'Paling baru' : `${offset} ${mode === 'jam' ? 'jam' : 'hari'} sebelumnya`}</span>
       </div>
-      <button className="bar-nav" type="button" onClick={() => shift(1)}
-              aria-label="Jendela lebih lama">›</button>
+      <button className="bw-nav" type="button" onClick={() => shift(-1)} disabled={offset === 0}
+              aria-label="Jendela berikutnya">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+      </button>
     </div>
 
     {error && <p className="form-error" role="alert">{error}</p>}
 
-    <div className="bar-grid-2" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-      {specs.map((s) => <BarTrend key={s.key} spec={s} points={slice} mode={mode} from={from} loading={points === null} />)}
-    </div>
+    <div className="bar-card2" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      {specs.map((s, i) => (
+        <MetricChart key={s.key} spec={s} points={slice} mode={mode} from={from}
+                     loading={points === null} gid={`g${i}-${s.key}`} />
+      ))}
 
-    <div className="bar-legend">
-      <span className="bar-legend-item"><i />Normal</span>
-      <span className="bar-legend-item"><i className="is-warn" />Mendekati batas</span>
-      <span className="bar-legend-item"><i className="is-bad" />Di luar batas</span>
-      <span className="bar-legend-hint">Geser kartu ke kiri/kanan untuk pindah {mode === 'jam' ? 'jam' : 'hari'}</span>
+      <div className="bar-legend2">
+        <span><i className="lg is-normal" />Normal</span>
+        <span><i className="lg is-warn" />Mendekati batas</span>
+        <span><i className="lg is-bad" />Di luar batas</span>
+        {hasRules && <em>Warna batang menunjukkan status</em>}
+      </div>
     </div>
   </section>;
 }
