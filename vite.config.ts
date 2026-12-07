@@ -55,6 +55,23 @@ export default defineConfig({
   server: {
     port: 5173,
     // API backend (Fastify :3000). Cookie sesi tetap satu origin saat pengembangan.
-    proxy: { '/api': 'http://127.0.0.1:3000' },
+    // Backend membandingkan header Origin dengan Host (guard CSRF). Saat dev,
+    // Origin = localhost:5173 sedangkan Host diteruskan 127.0.0.1:3000, jadi
+    // semua POST ditolak "bad_origin". Host ditulis ulang agar cocok.
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:3000',
+        changeOrigin: false,
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            const origin = req.headers.origin;
+            if (!origin) return;
+            try {
+              proxyReq.setHeader('host', new URL(origin).host);
+            } catch { /* Origin: null */ }
+          });
+        },
+      },
+    },
   },
 });
