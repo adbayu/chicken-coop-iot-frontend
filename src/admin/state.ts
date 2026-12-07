@@ -1,6 +1,6 @@
 import { FEATURES } from '../features.ts';
 /** Fungsi murni panel admin. Semua data berasal dari backend (src/api.ts); tidak ada data bawaan. */
-import type { Device, TelemetryPoint, User } from '../api.ts';
+import type { Device, User } from '../api.ts';
 
 export type AdminPage = 'dashboard' | 'riwayat' | 'users' | 'coops' | 'control' | 'eggs' | 'notifications' | 'rules' | 'cameras' | 'logs' | 'settings';
 export type ThemeName = 'aurora' | 'sore' | 'night';
@@ -37,16 +37,4 @@ export function parseFlockCount(value: string): number {
   const count = value.trim() === '' ? NaN : Number(value);
   if (!Number.isInteger(count) || count < 0 || count > 100_000) throw new Error('Jumlah ayam harus bilangan bulat 0 sampai 100000.');
   return count;
-}
-
-/** Koordinat polyline untuk deret sensor; titik tanpa nilai dilewati. */
-export function chartPoints(points: TelemetryPoint[], key: 'temperatureC' | 'humidityPercent', width = 640, height = 160): string {
-  const values = points.map((p) => p[key]).filter((v): v is number => v != null);
-  const min = Math.min(...values);
-  const range = Math.max(...values) - min || 1;
-  return values.map((v, i) => {
-    const x = 8 + (i * (width - 16)) / Math.max(values.length - 1, 1);
-    const y = height - 8 - ((v - min) / range) * (height - 16);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
 }

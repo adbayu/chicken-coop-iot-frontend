@@ -1,8 +1,8 @@
 /** Halaman admin yang memuat datanya sendiri: log, produksi, peringatan, aturan, riwayat sensor. */
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { api, type AdminLogItem, type Alert, type EggLog, type FlockEvent, type LightWindow, type Rules, type TelemetryPoint } from '../../api.ts';
+import { api, type AdminLogItem, type Alert, type EggLog, type FlockEvent, type LightWindow, type Rules } from '../../api.ts';
 import { CATEGORY_LABELS, LOG_HEAD, actorName, dayBounds, logAction, logRow, logStatus } from '../../admin/logs.ts';
-import { chartPoints } from '../../admin/state.ts';
+import { TrendBars } from './BarTrend.tsx';
 import { alertDuration, describeAlert } from '../../alerts.ts';
 import { buildEggReport, dateLabel, feedConversion, feedPerBird, layingRate, localDate, localMonth, monthLabel, monthRange, percent, summarize } from '../../egg-report.ts';
 import { downloadCsv, downloadTablePdf, slug } from '../../export.ts';
@@ -344,58 +344,58 @@ const RANGES = [['1', '24 jam'], ['7', '7 hari'], ['30', '30 hari'], ['custom', 
 export function HistoryPage({ data, coopId, pickCoop, notify, handleError }: Common & { coopId: string; pickCoop: (id: string) => void }) {
   const [range, setRange] = useState<(typeof RANGES)[number][0]>('1');
   const [custom, setCustom] = useState({ from: daysAgo(6), to: localDate() });
-  const [points, setPoints] = useState<TelemetryPoint[] | null>(null);
+  const [rules, setRules] = useState<Rules | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
-
-  const span = range === 'custom'
-    ? { from: new Date(`${custom.from}T00:00:00`), to: new Date(`${custom.to}T23:59:59`) }
-    : { from: new Date(Date.now() - Number(range) * 86_400_000), to: new Date() };
-  const days = (span.to.getTime() - span.from.getTime()) / 86_400_000;
-  // rentang panjang dirata-rata supaya grafik dan file tetap ringan
-  const bucket = days <= 1.01 ? undefined : days <= 7.01 ? 900 : 3600;
-  const key = `${coopId}|${span.from.toISOString().slice(0, 16)}|${span.to.toISOString().slice(0, 15)}|${bucket}`;
 
   useEffect(() => {
     if (!coopId) return;
     let alive = true;
-    setPoints(null);
-    api.telemetry(coopId, span.from, 10_000, span.to, bucket).then((r) => { if (alive) { setPoints(r.points); setError(''); } }, (cause) => { if (alive) setError(handleError(cause)); });
+    setRules(null);
+    api.rules(coopId).then(({ rules: r }) => { if (alive) setRules(r); }, () => {});
     return () => { alive = false; };
-    // key merangkum coopId + rentang + bucket; span dihitung ulang tiap render
-  }, [key, handleError]);
+  }, [coopId]);
 
   if (!data.coops.length) return <Card><Empty title="Belum ada kandang" detail="Tambahkan di menu Kandang." icon="coop" /></Card>;
 
-  const exportCsv = () => {
-    if (!points?.length) { notify('Tidak ada data untuk diekspor.'); return; }
-    downloadCsv(`sensor-${slug(coopName(data, coopId))}-${localDate(span.from)}-sd-${localDate(span.to)}.csv`, ['Waktu', 'Suhu (°C)', 'Kelembapan (%)'],
-      points.map((p) => [new Date(p.recordedAt).toLocaleString('id-ID'), p.temperatureC, p.humidityPercent]));
-  };
-
-  const chart = (title: string, field: 'temperatureC' | 'humidityPercent', unit: string, color: string) => {
-    const values = (points ?? []).map((p) => p[field]).filter((v): v is number => v != null);
-    return <Card>
-      <CardHead title={title} detail={values.length ? `Min ${Math.min(...values).toFixed(1)}${unit} · maks ${Math.max(...values).toFixed(1)}${unit} · rata-rata ${(values.reduce((a, b) => a + b, 0) / values.length).toFixed(1)}${unit}` : ''} />
-      {points === null ? <p className="hint">Memuat…</p> : values.length
-        ? <div className="chart-wrap"><svg className="chart" viewBox="0 0 640 160" role="img" aria-label={`Grafik ${title}`}><polyline points={chartPoints(points, field)} fill="none" stroke={color} strokeWidth="2" /></svg>
-          <div className="chart-axis"><span>{when(points[0].recordedAt)}</span><span>{when(points[points.length - 1].recordedAt)}</span></div></div>
-        : <Empty title="Belum ada pembacaan" detail="Sensor belum mengirim data pada rentang ini." />}
-    </Card>;
+  const exportCsv = async () => {
+    const span = range === 'custom'
+      ? { from: new Date(`${custom.from}T00:00:00`), to: new Date(`${custom.to}T23:59:59`) }
+      : { from: new Date(Date.now() - Number(range) * 86_400_000), to: new Date() };
+    const days = (span.to.getTime() - span.from.getTime()) / 86_400_000;
+    // rentang panjang dirata-rata supaya file tetap ringan
+    const bucket = days <= 1.01 ? undefined : days <= 7.01 ? 900 : 3600;
+    setExporting(true);
+    try {
+      const { points } = await api.telemetry(coopId, span.from, 10_000, span.to, bucket);
+      setError('');
+      if (!points.length) { notify('Tidak ada data untuk diekspor.'); return; }
+      downloadCsv(`sensor-${slug(coopName(data, coopId))}-${localDate(span.from)}-sd-${localDate(span.to)}.csv`, ['Waktu', 'Suhu (°C)', 'Kelembapan (%)'],
+        points.map((p) => [new Date(p.recordedAt).toLocaleString('id-ID'), p.temperatureC, p.humidityPercent]));
+    } catch (cause) {
+      setError(handleError(cause));
+    } finally {
+      setExporting(false);
+    }
   };
 
   return <div className="stack">
     <div className="filter-bar">
       <Filter label="Kandang"><CoopSelect data={data} value={coopId} onChange={pickCoop} all={false} /></Filter>
-      <Filter label="Rentang"><select value={range} onChange={(e) => setRange(e.target.value as typeof range)}>{RANGES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></Filter>
-      {range === 'custom' && <>
-        <Filter label="Dari"><input type="date" value={custom.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} /></Filter>
-        <Filter label="Sampai"><input type="date" value={custom.to} min={custom.from} max={localDate()} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} /></Filter>
-      </>}
-      <button className="btn filter-action" type="button" onClick={exportCsv}><Icon name="download" />Export CSV</button>
     </div>
-    <ErrorBox text={error} />
-    {bucket && <p className="hint">Rentang panjang ditampilkan sebagai rata-rata per {bucket === 900 ? '15 menit' : 'jam'}.</p>}
-    {chart('Suhu', 'temperatureC', '°C', 'var(--orange)')}
-    {chart('Kelembapan', 'humidityPercent', '%', 'var(--mint)')}
+    <Card><TrendBars key={coopId} coopId={coopId} rules={rules} onError={handleError} /></Card>
+    <Card>
+      <CardHead title="Ekspor data sensor" detail="Unduh pembacaan suhu dan kelembapan sebagai CSV." />
+      <div className="filter-bar">
+        <Filter label="Rentang"><select value={range} onChange={(e) => setRange(e.target.value as typeof range)}>{RANGES.map(([k, label]) => <option key={k} value={k}>{label}</option>)}</select></Filter>
+        {range === 'custom' && <>
+          <Filter label="Dari"><input type="date" value={custom.from} max={custom.to} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} /></Filter>
+          <Filter label="Sampai"><input type="date" value={custom.to} min={custom.from} max={localDate()} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} /></Filter>
+        </>}
+        <button className="btn filter-action" type="button" onClick={exportCsv} disabled={exporting}><Icon name="download" />{exporting ? 'Mengekspor…' : 'Export CSV'}</button>
+      </div>
+      <ErrorBox text={error} />
+      {range !== '1' && <p className="hint">Rentang panjang diekspor sebagai rata-rata per 15 menit (≤ 7 hari) atau per jam.</p>}
+    </Card>
   </div>;
 }
