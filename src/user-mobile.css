@@ -560,3 +560,74 @@ button[hidden] { display: none !important; }
   .notify-optin { grid-template-columns: auto 1fr; }
   .notify-optin .primary-button { grid-column: 1 / -1; }
 }
+
+/* ---------- Beranda: peringatan aktif cukup ikon berangka ---------- */
+.coop-hero { position: relative; }
+.home-alert-icon { position: absolute; z-index: 3; top: 10px; right: 10px; display: inline-grid; width: 44px; height: 44px; place-items: center; border: 2px solid var(--surface); border-radius: 50%; color: #fff; background: var(--ds-danger, #c2412f); box-shadow: 0 4px 14px rgb(0 0 0 / .25); }
+.home-alert-icon .icon { width: 22px; height: 22px; }
+.home-alert-count { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; color: var(--ds-danger, #c2412f); background: var(--surface); font-size: 12px; font-weight: 800; line-height: 20px; text-align: center; }
+.home-alert-icon:focus-visible { outline: 3px solid var(--ds-focus, var(--user-pine)); outline-offset: 3px; }
+@keyframes home-alert-pulse { 0%, 100% { box-shadow: 0 4px 14px rgb(0 0 0 / .25), 0 0 0 0 rgb(194 65 47 / .45); } 50% { box-shadow: 0 4px 14px rgb(0 0 0 / .25), 0 0 0 9px rgb(194 65 47 / 0); } }
+@media (prefers-reduced-motion: no-preference) { .home-alert-icon { animation: home-alert-pulse 2.4s ease-in-out infinite; } }
+
+/* ---------- Monitoring pengguna: Perkembangan hari ini (batang per waktu) ---------- */
+.day-progress { display: grid; gap: 16px; }
+.day-progress-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.day-progress-head > div:not(.day-switch) { flex: 1 1 180px; min-width: 0; }
+.day-progress-head h2 { margin: 0; color: var(--user-ink); font-size: 20px; line-height: 1.2; }
+.day-progress-head p { margin: 2px 0 0; color: var(--user-muted); font-size: 13px; }
+.day-progress-icon { display: inline-grid; flex: 0 0 auto; width: 44px; height: 44px; place-items: center; border-radius: 12px; color: var(--user-pine); background: var(--ds-green-soft, var(--surface-muted)); }
+.day-progress-icon .icon { width: 22px; height: 22px; }
+.day-switch { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--user-line); border-radius: 999px; background: var(--surface-muted); }
+.day-switch button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; color: var(--user-muted); background: transparent; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.day-switch button.is-active { color: var(--on-primary, #fff); background: var(--primary-button, var(--user-pine)); }
+.day-chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.day-chart-card { display: grid; gap: 12px; min-width: 0; padding: 16px; border: 1px solid var(--user-line); border-radius: 16px; background: var(--surface); }
+.day-chart-head { display: flex; align-items: center; gap: 10px; }
+.day-chart-head h3 { margin: 0; color: var(--user-ink); font-size: 17px; }
+.day-chart-head p { margin: 1px 0 0; color: var(--user-muted); font-size: 12px; }
+.day-chart-icon { display: inline-grid; flex: 0 0 auto; width: 34px; height: 34px; place-items: center; border-radius: 10px; }
+.day-chart-icon .icon { width: 19px; height: 19px; }
+.day-chart-icon.is-temp { color: #d0502f; background: color-mix(in srgb, #d0502f 13%, transparent); }
+.day-chart-icon.is-hum { color: #2f86c9; background: color-mix(in srgb, #2f86c9 13%, transparent); }
+.day-chart-empty { margin: 0; padding: 28px 8px; color: var(--user-muted); font-size: 14px; text-align: center; }
+.day-chart-bars { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: end; padding-bottom: 2px; border-bottom: 1px solid var(--user-line); }
+.day-bar { display: grid; grid-template-rows: 160px auto; gap: 6px; justify-items: center; min-width: 0; padding: 8px 2px 6px; border: 0; border-radius: 12px; color: var(--user-ink); background: transparent; font: inherit; cursor: pointer; transition: background .15s; }
+.day-bar:not(:disabled):hover, .day-bar.is-selected { background: var(--surface-muted); }
+.day-bar:focus-visible { outline: 3px solid var(--user-pine); outline-offset: 1px; }
+.day-bar:disabled { cursor: default; }
+.day-bar-value { font-size: 17px; font-weight: 800; line-height: 1.1; white-space: nowrap; }
+.day-bar:disabled .day-bar-value { color: var(--user-muted); }
+.day-bar-track { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; width: 100%; height: 160px; }
+.day-bar-fill { display: block; width: min(100%, 58px); border-radius: 9px 9px 3px 3px; background: linear-gradient(180deg, #86c95a, #4e9a2c); }
+.day-bar.is-near .day-bar-fill { background: linear-gradient(180deg, #ffc04d, #e0861b); }
+.day-bar.is-out .day-bar-fill { background: linear-gradient(180deg, #ec7a68, #c2412f); }
+.day-bar.is-selected .day-bar-fill { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px currentColor; }
+.day-bar-label { display: grid; justify-items: center; font-size: 13px; font-weight: 700; line-height: 1.2; }
+.day-bar-label small { color: var(--user-pine); font-size: 10px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; }
+.day-chart-limit { margin: 0; padding: 10px 12px; border-radius: 10px; color: var(--user-ink); background: var(--ds-green-soft, var(--surface-muted)); font-size: 13px; font-weight: 700; text-align: center; }
+.day-chart-limit.is-unset { color: var(--user-muted); background: var(--surface-muted); font-weight: 600; }
+.day-chart-detail { min-height: 2.8em; margin: 0; color: var(--user-ink); font-size: 13px; line-height: 1.45; }
+.day-status-text { font-weight: 800; }
+.day-status-text.is-normal { color: #3f8a22; }
+.day-status-text.is-near { color: #c27412; }
+.day-status-text.is-out { color: #c2412f; }
+.day-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; margin: 0; padding: 0; color: var(--user-muted); font-size: 12px; list-style: none; }
+.day-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.day-legend li::before { content: ""; width: 11px; height: 11px; border-radius: 3px; background: #4e9a2c; }
+.day-legend li.is-near::before { background: #e0861b; }
+.day-legend li.is-out::before { background: #c2412f; }
+:root[data-color-mode="dark"] .day-status-text.is-normal { color: #8fd06a; }
+:root[data-color-mode="dark"] .day-status-text.is-near { color: #ffbe55; }
+:root[data-color-mode="dark"] .day-status-text.is-out { color: #ff8f7d; }
+@media (max-width: 420px) {
+  .day-progress-head h2 { font-size: 18px; }
+  .day-switch { width: 100%; }
+  .day-switch button { flex: 1; }
+  .day-chart-card { padding: 12px; }
+  .day-chart-bars { gap: 4px; }
+  .day-bar { grid-template-rows: 140px auto; }
+  .day-bar-track { height: 140px; }
+  .day-bar-value { font-size: 15px; }
+}
+@media (prefers-reduced-motion: no-preference) { .day-bar-fill { transition: height .45s cubic-bezier(.2, .8, .2, 1); } }
