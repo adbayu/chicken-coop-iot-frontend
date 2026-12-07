@@ -10,6 +10,7 @@ import adminRoutes from './routes/admin.js';
 import coopRoutes from './routes/coop.js';
 import deviceRoutes from './routes/device.js';
 import eggRoutes from './routes/eggs.js';
+import financeRoutes from './routes/finance.js';
 
 // URL halaman aplikasi React (tanpa .html); *.html lama dialihkan oleh klien.
 const PAGE_URLS = ['/login', '/signup', '/app', '/app/*', '/admin', '/admin/*', '/kandang', '/telur', '/landing.html', '/admin.html', '/kandang.html', '/eggs.html'];
@@ -61,7 +62,7 @@ export function buildApp({ db, frontendDir = null, secureCookies = false, logger
   });
   app.addHook('onRequest', originGuard);
   app.get('/api/v1/health', async () => ({ ok: true }));
-  for (const routes of [authRoutes, adminRoutes, coopRoutes, eggRoutes, deviceRoutes]) {
+  for (const routes of [authRoutes, adminRoutes, coopRoutes, eggRoutes, financeRoutes, deviceRoutes]) {
     app.register(routes, { prefix: '/api/v1' });
   }
   if (frontendDir && existsSync(frontendDir)) app.register(fastifyStatic, {
