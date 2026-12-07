@@ -65,6 +65,8 @@ export function Home({ model, notify, alerts }: { model: Model; notify: (text: s
         <Link className="quick-menu-tile" to="/app/monitor"><span className="quick-menu-icon"><Icon name="activity" /></span><span className="quick-menu-copy"><strong>Monitoring</strong><small>Suhu dan kelembapan</small></span></Link>
         <Link className="quick-menu-tile" to="/app/controls"><span className="quick-menu-icon"><Icon name="sliders" /></span><span className="quick-menu-copy"><strong>Kontrol</strong><small>Pompa, lampu, dan musik</small></span></Link>
         <Link className="quick-menu-tile quick-menu-camera" to="/app/eggs"><img className="quick-menu-photo" src="/src/assets/commons/red-hens-coop.jpg" alt="" aria-hidden="true" /><span className="quick-menu-copy"><strong>Catatan telur</strong><small>Telur harian dan jumlah ayam</small></span></Link>
+        <Link className="quick-menu-tile" to="/app/finance"><span className="quick-menu-icon"><Icon name="wallet" /></span><span className="quick-menu-copy"><strong>Untung &amp; HPP</strong><small>Biaya dan hasil jual ayam</small></span></Link>
+        <Link className="quick-menu-tile" to="/app/tips"><span className="quick-menu-icon"><Icon name="heart" /></span><span className="quick-menu-copy"><strong>Tips rawat ayam</strong><small>Suhu pas &amp; tanda ayam sakit</small></span></Link>
         <Link className="quick-menu-tile" to="/app/notifications"><span className="quick-menu-icon"><Icon name="bell" /></span><span className="quick-menu-copy"><strong>Notifikasi</strong><small>Aktivitas anggota kandang</small></span></Link>
       </div>
     </section>
