@@ -129,9 +129,13 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
   const sum = summarize(entries);
   const status = untungStatus(sum.untung);
   // total seumur kandang: boleh tetap dari muatan bulan sebelumnya selama bulan baru dimuat
-  const totals = list?.data.totals ?? { biaya: 0, jual: 0, ekorJual: 0 };
+  const totals = list?.data.totals ?? { biaya: 0, jual: 0, ekorJual: 0, bibit: 0 };
   const per = hpp({ ...totals, flockCount });
   const lossPerEkor = per.untungPerEkor != null && per.untungPerEkor < 0;
+  // tanpa biaya bibit, modal per ekor terlalu kecil: jangan tampilkan "untung" hijau yang menyesatkan
+  const noBibit = list != null && totals.bibit === 0;
+  const perEkorTone = per.untungPerEkor == null || per.untungPerEkor === 0 || noBibit ? undefined : lossPerEkor ? 'is-rugi' : 'is-untung';
+  const emptyMonth = monthData != null && entries.length === 0;
 
   return <div className="page-stack finance-page">
     <div className="finance-month" role="group" aria-label="Pilih bulan">
@@ -147,8 +151,9 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
           <div><dt>Biaya</dt><dd>{rupiah(monthData ? sum.biaya : null)}</dd></div>
           <div><dt>Hasil jual</dt><dd>{rupiah(monthData ? sum.jual : null)}{monthData && sum.ekorJual > 0 && <small>{ekor(sum.ekorJual)}</small>}</dd></div>
         </dl>
-        <p className={`finance-result is-${monthData ? status : 'loading'}`}>
+        <p className={`finance-result is-${!monthData ? 'loading' : emptyMonth ? 'empty' : status}`}>
           {!monthData ? <><span>Memuat…</span><strong>—</strong></>
+            : emptyMonth ? <span>Belum ada catatan bulan ini</span>
             : status === 'impas' ? <><span>Impas</span><strong>{rupiah(0)}</strong></>
             : <><span>{status === 'untung' ? 'Untung' : 'Rugi'}</span><strong>{rupiah(Math.abs(sum.untung))}</strong></>}
         </p>
@@ -158,9 +163,10 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
         <dl className="finance-lines">
           <div><dt>Modal per ekor (HPP)</dt><dd>{rupiah(per.perEkor)}</dd></div>
           <div><dt>Harga jual rata-rata</dt><dd>{rupiah(per.hargaRata)}</dd></div>
-          <div className={per.untungPerEkor == null ? undefined : lossPerEkor ? 'is-rugi' : 'is-untung'}>
+          <div className={perEkorTone}>
             <dt>{lossPerEkor ? 'Rugi per ekor' : 'Untung per ekor'}</dt><dd>{rupiah(per.untungPerEkor == null ? null : Math.abs(per.untungPerEkor))}</dd></div>
         </dl>
+        {noBibit && <p className="finance-hint" role="note">Catat juga biaya bibit (DOC) supaya modal per ekor benar.</p>}
         <p className="finance-explain">HPP = semua biaya ÷ jumlah ayam (yang ada + yang sudah dijual).</p>
         <p className="finance-basis">Semua biaya {rupiah(totals.biaya)} · ayam {ekor(flockCount + totals.ekorJual)} ({ekor(flockCount)} ada + {ekor(totals.ekorJual)} dijual)</p>
       </section>
@@ -197,6 +203,7 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
           </div>
           <label className="finance-check form-field-full"><input type="checkbox" checked={draft.reduceFlock} onChange={(e) => set({ reduceFlock: e.target.checked })} />
             <span>Kurangi jumlah ayam di kandang<small>Sekarang {ekor(flockCount)}</small></span></label>
+          <p className="finance-check-hint form-field-full">Matikan hanya jika ayam sudah dikurangi di Catatan telur.</p>
         </>}
         <div className="form-field form-field-full"><label htmlFor="fin-note">Catatan (opsional)</label><input id="fin-note" type="text" maxLength={200} value={draft.note} placeholder={kind === 'biaya' ? 'mis. pakan 2 karung' : 'mis. dijual ke Pak RT'} onChange={(e) => set({ note: e.target.value })} /></div>
         {formError && <p className="form-message form-field-full" role="alert">{formError}</p>}

@@ -24,6 +24,18 @@ test('parseRupiah menerima berbagai tulisan', () => {
   assert.equal(parseRupiah('-5000'), null);
 });
 
+test('parseRupiah: akhiran ,- dan titik ribuan sebelum rb/jt', () => {
+  assert.equal(parseRupiah('Rp 75.000,-'), 75000);
+  assert.equal(parseRupiah('75000,-'), 75000);
+  assert.equal(parseRupiah('1.250rb'), 1250000);
+  assert.equal(parseRupiah('1.250.000rb'), 1250000000);
+  assert.equal(parseRupiah('1,5jt'), 1500000);
+  assert.equal(parseRupiah('1.5jt'), 1500000);
+  assert.equal(parseRupiah('2,25 jt'), 2250000);
+  assert.equal(parseRupiah(',-'), null);
+  assert.equal(parseRupiah('75.000-'), null);
+});
+
 test('summarize menjumlah biaya, jual, ekor, dan per kategori', () => {
   const s = summarize([e('biaya', 'pakan', 300000), e('biaya', 'pakan', 200000), e('biaya', 'obat', 50000), e('jual', 'ayam', 900000, 10)]);
   assert.deepEqual(s, { biaya: 550000, jual: 900000, untung: 350000, ekorJual: 10, perCategory: { pakan: 500000, obat: 50000, ayam: 900000 } });

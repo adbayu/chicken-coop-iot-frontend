@@ -35,7 +35,7 @@ export interface FlockEvent {
   id: number; date: string; kind: FlockKind; count: number; flockAfter: number; note: string; createdAt: string; createdBy: string | null;
 }
 /** totals = seluruh catatan kandang (bukan hanya rentang from..to), untuk HPP. */
-export interface FinanceList { from: string; to: string; entries: FinanceEntry[]; totals: { biaya: number; jual: number; ekorJual: number } }
+export interface FinanceList { from: string; to: string; entries: FinanceEntry[]; totals: { biaya: number; jual: number; ekorJual: number; bibit: number } }
 export interface FinanceInput {
   date: string; kind: FinanceKind; category: string; qty?: number; amount: number; note?: string;
   /** jual saja: kurangi populasi; expected = jumlah ayam yang terakhir dilihat pengguna */

@@ -53,11 +53,14 @@ export default async function financeRoutes(app: FastifyInstance) {
     const sums = await db.prepare(`SELECT
         COALESCE(SUM(CASE WHEN kind = 'biaya' THEN amount ELSE 0 END), 0) AS biaya,
         COALESCE(SUM(CASE WHEN kind = 'jual' THEN amount ELSE 0 END), 0) AS jual,
-        COALESCE(SUM(CASE WHEN kind = 'jual' THEN qty ELSE 0 END), 0) AS ekor_jual
-      FROM finance_entries WHERE coop_id = ?`).get<{ biaya: string | number; jual: string | number; ekor_jual: string | number }>(coopId);
+        COALESCE(SUM(CASE WHEN kind = 'jual' THEN qty ELSE 0 END), 0) AS ekor_jual,
+        COALESCE(SUM(CASE WHEN kind = 'biaya' AND category = 'bibit' THEN amount ELSE 0 END), 0) AS bibit
+      FROM finance_entries WHERE coop_id = ?`).get<{ biaya: string | number; jual: string | number; ekor_jual: string | number; bibit: string | number }>(coopId);
     return {
       from, to, entries: rows.map(view),
-      totals: { biaya: Number(sums?.biaya ?? 0), jual: Number(sums?.jual ?? 0), ekorJual: Number(sums?.ekor_jual ?? 0) },
+      totals: { biaya: Number(sums?.biaya ?? 0), jual: Number(sums?.jual ?? 0), ekorJual: Number(sums?.ekor_jual ?? 0),
+        // biaya bibit seumur kandang; 0 = HPP belum memuat harga bibit
+        bibit: Number(sums?.bibit ?? 0) },
     };
   });
 

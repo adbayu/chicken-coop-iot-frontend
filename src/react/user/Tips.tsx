@@ -51,11 +51,11 @@ export function Tips({ tempC, online }: { tempC: number | null; online: boolean 
           <p>{group.note}</p>
         </div>
       </div>
-      <div className={`tips-now is-${advice.status}`} aria-live="polite">
+      <div className={`tips-now is-${advice.status}`}>
         <div className="tips-now-head">
           <span>Suhu kandang sekarang</span>
           <strong>{tempC == null ? '—' : `${tempC.toFixed(1)}°C`}</strong>
-          <span className="tips-now-badge"><Icon name={STATUS_ICON[advice.status]} />{STATUS_LABEL[advice.status]}</span>
+          <span className="tips-now-badge" aria-live="polite"><Icon name={STATUS_ICON[advice.status]} />{STATUS_LABEL[advice.status]}</span>
         </div>
         <p>{advice.text}</p>
         {tempC != null && !online && <p className="tips-now-stale">Perangkat sedang offline. Ini suhu terakhir yang terbaca.</p>}

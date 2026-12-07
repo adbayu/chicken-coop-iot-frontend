@@ -762,3 +762,6 @@ button[hidden] { display: none !important; }
   .tips-care-item p { padding-left: 14px; }
 }
 @media (prefers-reduced-motion: no-preference) { .tips-age-chip, .tips-care-item summary::after { transition: background-color .2s ease, color .2s ease; } }
+.finance-result.is-empty span { color: var(--user-muted); font-size: 17px; font-weight: 700; }
+.finance-hint { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--ds-bad-dot, #e0861b); border-radius: 10px; color: var(--user-ink); background: var(--ds-bad-bg, rgba(255, 138, 0, .15)); font-size: 14px; font-weight: 700; line-height: 1.45; }
+.finance-check-hint { margin: -8px 0 0; color: var(--user-muted); font-size: 13px; line-height: 1.4; }

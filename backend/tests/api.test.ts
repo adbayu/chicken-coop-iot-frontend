@@ -361,6 +361,7 @@ test('keuangan: biaya & penjualan, total seumur kandang, validasi, hapus', async
   await t.admin('PUT', `/api/v1/admin/coops/${coop.id}/members`, { userIds: [user.id] });
   const url = `/api/v1/coops/${coop.id}/finance`;
 
+  assert.deepEqual((await req('GET', url)).json().totals, { biaya: 0, jual: 0, ekorJual: 0, bibit: 0 });
   const bibit = await req('POST', url, { date: '2026-10-01', kind: 'biaya', category: 'bibit', qty: 12, amount: 600_000, note: ' DOC ' });
   assert.equal(bibit.statusCode, 201);
   assert.deepEqual({ ...bibit.json().entry, id: null, createdAt: null },
@@ -374,7 +375,7 @@ test('keuangan: biaya & penjualan, total seumur kandang, validasi, hapus', async
   // total seumur kandang walau rentang tampilan hanya sebagian
   const ranged = (await req('GET', `${url}?from=2026-11-15&to=2026-12-31`)).json();
   assert.deepEqual(ranged.entries.map((e: { category: string }) => e.category), ['ayam', 'pakan']);
-  assert.deepEqual(ranged.totals, { biaya: 750_000, jual: 400_000, ekorJual: 4 });
+  assert.deepEqual(ranged.totals, { biaya: 750_000, jual: 400_000, ekorJual: 4, bibit: 600_000 });
   assert.equal((await req('GET', `${url}?from=2026-12-31&to=2026-12-01`)).statusCode, 400);
 
   // validasi
@@ -396,7 +397,7 @@ test('keuangan: biaya & penjualan, total seumur kandang, validasi, hapus', async
   assert.equal((await req('POST', url, { date: '2026-12-03', kind: 'jual', category: 'ayam', qty: 1, amount: 1000, reduceFlock: true, expected: 12 })).statusCode, 409);
   assert.equal((await req('POST', url, { date: '2026-12-03', kind: 'jual', category: 'ayam', qty: 8, amount: 1000, reduceFlock: true, expected: 7 })).statusCode, 400);
   assert.equal((await req('GET', `/api/v1/coops/${coop.id}/dashboard`)).json().coop.flockCount, 7);
-  assert.deepEqual((await req('GET', url)).json().totals, { biaya: 750_000, jual: 900_000, ekorJual: 9 });
+  assert.deepEqual((await req('GET', url)).json().totals, { biaya: 750_000, jual: 900_000, ekorJual: 9, bibit: 600_000 });
 
   // akses
   assert.equal((await outsider.req('GET', url)).statusCode, 404);
@@ -407,7 +408,7 @@ test('keuangan: biaya & penjualan, total seumur kandang, validasi, hapus', async
   // hapus: catatan hilang, populasi tidak kembali
   assert.equal((await req('DELETE', `${url}/${sold.json().entry.id}`)).statusCode, 200);
   assert.equal((await req('DELETE', `${url}/${sold.json().entry.id}`)).statusCode, 404);
-  assert.deepEqual((await req('GET', url)).json().totals, { biaya: 750_000, jual: 400_000, ekorJual: 4 });
+  assert.deepEqual((await req('GET', url)).json().totals, { biaya: 750_000, jual: 400_000, ekorJual: 4, bibit: 600_000 });
   assert.equal((await req('GET', `/api/v1/coops/${coop.id}/dashboard`)).json().coop.flockCount, 7);
 });
 

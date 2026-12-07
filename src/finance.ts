@@ -33,15 +33,18 @@ export function rupiah(n: number | null): string {
   return `${n < 0 && Math.round(n) !== 0 ? '−' : ''}Rp ${abs}`;
 }
 
-/** Terima '1.250.000', '1250000', 'Rp 1.250.000', '1,5jt', '200rb'. Kosong/salah/≤0 -> null. */
+/** Terima '1.250.000', '1250000', 'Rp 1.250.000', 'Rp 75.000,-', '1,5jt', '200rb', '1.250rb'. Kosong/salah/≤0 -> null. */
 export function parseRupiah(text: string): number | null {
-  let s = text.toLowerCase().replace(/rp\.?/g, '').replace(/\s+/g, '');
+  // ',-' di belakang = gaya tulis harga ("Rp 75.000,-")
+  let s = text.toLowerCase().replace(/rp\.?/g, '').replace(/\s+/g, '').replace(/,-$/, '');
   if (!s) return null;
   let mult = 1;
   const m = s.match(/^(.*?)(jt|juta|rb|ribu|k)$/);
   if (m) {
     s = m[1];
     mult = m[2] === 'jt' || m[2] === 'juta' ? 1_000_000 : 1_000;
+    // '1.250rb' = 1.250 ribu (titik pemisah ribuan); '1,5jt' / '1.5jt' = desimal
+    if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
     s = s.replace(',', '.');
     if (!/^\d+(\.\d+)?$/.test(s)) return null;
   } else {
