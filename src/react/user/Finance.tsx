@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Dashboard, type FinanceList } from '../../api.ts';
 import { dateLabel, localDate, localMonth, monthLabel, monthRange, parseCount, shortDateLabel } from '../../egg-report.ts';
 import { COST_CATEGORIES, SALE_CATEGORY, hpp, parseRupiah, rupiah, summarize, untungStatus, type FinanceEntry, type FinanceKind } from '../../finance.ts';
@@ -29,8 +29,12 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
   const thisMonth = localMonth();
   const flockCount = dashboard.coop.flockCount;
   const [month, setMonth] = useState(thisMonth);
-  const [list, setList] = useState<FinanceList | null>(null);
+  // hasil ditandai bulannya: ringkasan bulan hanya dipakai bila cocok dengan bulan yang dipilih
+  const [list, setList] = useState<{ month: string; data: FinanceList } | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [listError, setListError] = useState('');
+  const [deleting, setDeleting] = useState<number | null>(null);
+  const latest = useRef(0);
   const [kind, setKind] = useState<FinanceKind>('biaya');
   const [draft, setDraft] = useState<Draft>(emptyDraft(today));
   const [formError, setFormError] = useState('');
@@ -38,15 +42,21 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
 
   const load = useCallback(async () => {
     const { from, to } = monthRange(month);
+    // balasan yang datang terlambat (bulan lain / permintaan lama) dibuang
+    const ticket = ++latest.current;
     try {
-      setList(await api.finance(coopId, from, to));
+      const data = await api.finance(coopId, from, to);
+      if (ticket !== latest.current) return;
+      setList({ month, data });
       setLoadError('');
     } catch (error) {
-      setLoadError(errorText(error));
+      if (ticket === latest.current) setLoadError(errorText(error));
     }
   }, [coopId, month]);
 
   useEffect(() => {
+    setLoadError('');
+    setListError('');
     void load();
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
     return () => window.clearInterval(timer);
@@ -101,20 +111,25 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
   const remove = async (entry: FinanceEntry) => {
     const what = `${categoryLabel(entry)} ${rupiah(entry.amount)} (${dateLabel(entry.date)})`;
     const extra = entry.kind === 'jual' ? '\nJumlah ayam di kandang tidak ikut kembali.' : '';
-    if (!window.confirm(`Hapus catatan ${what}?${extra}`)) return;
+    if (deleting !== null || !window.confirm(`Hapus catatan ${what}?${extra}`)) return;
+    setDeleting(entry.id);
+    setListError('');
     try {
       await api.deleteFinance(coopId, entry.id);
       notify('Catatan dihapus.');
     } catch (error) {
-      notify(errorText(error));
+      setListError(`Gagal menghapus: ${errorText(error)}`);
     }
     await load();
+    setDeleting(null);
   };
 
-  const entries = list?.entries ?? [];
+  const monthData = list?.month === month ? list.data : null;
+  const entries = monthData?.entries ?? [];
   const sum = summarize(entries);
   const status = untungStatus(sum.untung);
-  const totals = list?.totals ?? { biaya: 0, jual: 0, ekorJual: 0 };
+  // total seumur kandang: boleh tetap dari muatan bulan sebelumnya selama bulan baru dimuat
+  const totals = list?.data.totals ?? { biaya: 0, jual: 0, ekorJual: 0 };
   const per = hpp({ ...totals, flockCount });
   const lossPerEkor = per.untungPerEkor != null && per.untungPerEkor < 0;
 
@@ -129,11 +144,12 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
     <div className="finance-top">
       <section className="surface-card finance-summary"><SectionHeading title={month === thisMonth ? 'Bulan ini' : monthLabel(month)} detail={`Uang keluar dan masuk pada ${monthLabel(month)}.`} />
         <dl className="finance-lines">
-          <div><dt>Biaya</dt><dd>{rupiah(sum.biaya)}</dd></div>
-          <div><dt>Hasil jual</dt><dd>{rupiah(sum.jual)}{sum.ekorJual > 0 && <small>{ekor(sum.ekorJual)}</small>}</dd></div>
+          <div><dt>Biaya</dt><dd>{rupiah(monthData ? sum.biaya : null)}</dd></div>
+          <div><dt>Hasil jual</dt><dd>{rupiah(monthData ? sum.jual : null)}{monthData && sum.ekorJual > 0 && <small>{ekor(sum.ekorJual)}</small>}</dd></div>
         </dl>
-        <p className={`finance-result is-${status}`}>
-          {status === 'impas' ? <><span>Impas</span><strong>{rupiah(0)}</strong></>
+        <p className={`finance-result is-${monthData ? status : 'loading'}`}>
+          {!monthData ? <><span>Memuat…</span><strong>—</strong></>
+            : status === 'impas' ? <><span>Impas</span><strong>{rupiah(0)}</strong></>
             : <><span>{status === 'untung' ? 'Untung' : 'Rugi'}</span><strong>{rupiah(Math.abs(sum.untung))}</strong></>}
         </p>
       </section>
@@ -152,8 +168,8 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
 
     <section className="surface-card finance-entry">
       <div className="finance-kind" role="group" aria-label="Jenis catatan">
-        <button type="button" className={kind === 'biaya' ? 'is-active' : undefined} aria-pressed={kind === 'biaya'} onClick={() => { setKind('biaya'); setFormError(''); }}><Icon name="wallet" />Catat biaya</button>
-        <button type="button" className={kind === 'jual' ? 'is-active' : undefined} aria-pressed={kind === 'jual'} onClick={() => { setKind('jual'); setFormError(''); }}><Icon name="arrow" />Catat jual ayam</button>
+        <button type="button" className={kind === 'biaya' ? 'is-active' : undefined} aria-pressed={kind === 'biaya'} onClick={() => { setKind('biaya'); setDraft({ ...draft, qty: '' }); setFormError(''); }}><Icon name="wallet" />Catat biaya</button>
+        <button type="button" className={kind === 'jual' ? 'is-active' : undefined} aria-pressed={kind === 'jual'} onClick={() => { setKind('jual'); setDraft({ ...draft, qty: '' }); setFormError(''); }}><Icon name="arrow" />Catat jual ayam</button>
       </div>
       <form className="profile-form finance-form" onSubmit={save} noValidate>
         <div className="form-field"><label htmlFor="fin-date">Tanggal</label><input id="fin-date" type="date" max={today} required value={draft.date} onChange={(e) => e.target.value && set({ date: e.target.value })} /></div>
@@ -189,7 +205,8 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
     </section>
 
     <section className="surface-card finance-history"><SectionHeading title="Daftar catatan" detail={monthLabel(month)} />
-      {!list ? <Empty icon="info" title="Memuat catatan" detail="Mengambil catatan keuangan…" />
+      {listError && <p className="form-message finance-list-error" role="alert">{listError}</p>}
+      {!monthData ? <Empty icon="info" title="Memuat catatan" detail="Mengambil catatan keuangan…" />
         : !entries.length ? <Empty icon="wallet" title="Belum ada catatan" detail={`Belum ada biaya atau penjualan pada ${monthLabel(month)}.`} />
           : <ul className="finance-list">{entries.map((entry) => <li key={entry.id} className={`is-${entry.kind}`}>
             <span className="finance-list-main">
@@ -197,7 +214,7 @@ export function Finance({ coopId, dashboard, notify, reloadDashboard }: {
               <small>{shortDateLabel(entry.date)} · {entry.createdBy ?? '—'}{entry.note ? ` · ${entry.note}` : ''}</small>
             </span>
             <span className="finance-list-amount">{entry.kind === 'biaya' ? '−' : '+'}{rupiah(entry.amount)}</span>
-            <button className="icon-action is-danger finance-delete" type="button" aria-label={`Hapus catatan ${categoryLabel(entry)} ${dateLabel(entry.date)}`} onClick={() => void remove(entry)}><Icon name="trash" /></button>
+            <button className="icon-action is-danger finance-delete" type="button" aria-label={`Hapus catatan ${categoryLabel(entry)} ${dateLabel(entry.date)}`} disabled={deleting !== null} aria-busy={deleting === entry.id} onClick={() => void remove(entry)}><Icon name="trash" /></button>
           </li>)}</ul>}
     </section>
   </div>;
