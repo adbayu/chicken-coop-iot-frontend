@@ -16,12 +16,19 @@ export const AGE_GROUPS: AgeGroup[] = [
   { id: 'dewasa', label: 'Ayam dewasa / petelur', tempMin: 20, tempMax: 28, ...hum, note: 'Ayam dewasa tahan dingin, tapi mudah stres kalau panas.' },
 ];
 
+const GROWN = new Set(['remaja', 'dewasa']);
+
 export interface TempAdvice { status: 'pas' | 'dingin' | 'panas' | 'unknown'; text: string }
 
 export function tempAdvice(groupId: string, tempC: number | null): TempAdvice {
   const g = AGE_GROUPS.find((x) => x.id === groupId);
   if (!g || tempC == null || !Number.isFinite(tempC)) return { status: 'unknown', text: 'Belum ada data suhu.' };
-  if (tempC < g.tempMin) return { status: 'dingin', text: 'Terlalu dingin. Nyalakan lampu pemanas dan tutup tirai dari angin.' };
+  if (tempC < g.tempMin) {
+    // ayam besar tidak perlu lampu pemanas; cukup lindungi dari angin dan alas basah
+    return GROWN.has(g.id)
+      ? { status: 'dingin', text: 'Agak dingin. Tutup tirai dari angin dan pastikan alas kandang kering.' }
+      : { status: 'dingin', text: 'Terlalu dingin. Nyalakan lampu pemanas dan tutup tirai dari angin.' };
+  }
   if (tempC > g.tempMax) return { status: 'panas', text: 'Terlalu panas. Buka ventilasi, beri air minum dingin, semprot air di atap.' };
   return { status: 'pas', text: 'Suhu sudah pas untuk umur ini.' };
 }

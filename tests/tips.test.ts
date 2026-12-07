@@ -16,6 +16,18 @@ test('tanpa data suhu atau umur tak dikenal', () => {
   assert.equal(tempAdvice('xx', 30).status, 'unknown');
 });
 
+test('saran dingin: lampu pemanas hanya untuk anak ayam (umur 1–4 minggu)', () => {
+  for (const g of AGE_GROUPS) {
+    const text = tempAdvice(g.id, g.tempMin - 1).text;
+    if (g.id === 'remaja' || g.id === 'dewasa') {
+      assert.doesNotMatch(text, /pemanas/i, g.id);
+      assert.equal(text, 'Agak dingin. Tutup tirai dari angin dan pastikan alas kandang kering.');
+    } else {
+      assert.match(text, /lampu pemanas/, g.id);
+    }
+  }
+});
+
 test('rentang suhu per umur sesuai panduan', () => {
   assert.deepEqual(AGE_GROUPS.map((g) => [g.id, g.tempMin, g.tempMax]),
     [['minggu1', 32, 35], ['minggu2', 29, 32], ['minggu3', 26, 29], ['minggu4', 23, 26], ['remaja', 21, 26], ['dewasa', 20, 28]]);
