@@ -250,19 +250,7 @@ a { color: inherit; text-decoration: none; }
   pointer-events: none;
 }
 
-/* grid teknik halus */
-.aurora::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(to right, var(--line-2) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--line-2) 1px, transparent 1px);
-  background-size: 34px 34px;
-  mask-image: radial-gradient(ellipse 100% 80% at 50% 0%, #000 30%, transparent 78%);
-  -webkit-mask-image: radial-gradient(ellipse 100% 80% at 50% 0%, #000 30%, transparent 78%);
-  opacity: .85;
-}
+/* latar polos: grid dekoratif dihapus (terlihat seperti garis kotak-kotak di HP) */
 
 /* sorot hijau lembut di dua sudut */
 .aurora i {
@@ -297,7 +285,6 @@ a { color: inherit; text-decoration: none; }
   100% { transform: translate3d(6vw, -4vh, 0) scale(.94); }
 }
 
-[data-theme="night"] .aurora::before { opacity: .55; }
 [data-theme="night"] .aurora i { opacity: .22; }
 
 /* ---------- shell ---------- */
@@ -693,18 +680,6 @@ a { color: inherit; text-decoration: none; }
   to   { transform: scaleY(1); transform-origin: top; }
 }
 
-.hero::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image:
-    linear-gradient(to right, var(--line-2) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--line-2) 1px, transparent 1px);
-  background-size: 26px 26px;
-  mask-image: linear-gradient(to left, #000, transparent 70%);
-  -webkit-mask-image: linear-gradient(to left, #000, transparent 70%);
-}
 
 .hero-eyebrow {
   display: inline-flex;

@@ -1,4 +1,6 @@
 /** Klien tunggal backend /api/v1 (cookie sesi, satu origin). Kontraknya ada di backend/README.md. */
+import type { FinanceEntry, FinanceKind } from './finance.ts';
+
 export type Role = 'admin' | 'pengguna';
 export type Actuator = 'water_pump' | 'lighting' | 'music';
 
@@ -31,6 +33,13 @@ export interface EggLog {
 export type FlockKind = 'mati' | 'afkir' | 'tambah';
 export interface FlockEvent {
   id: number; date: string; kind: FlockKind; count: number; flockAfter: number; note: string; createdAt: string; createdBy: string | null;
+}
+/** totals = seluruh catatan kandang (bukan hanya rentang from..to), untuk HPP. */
+export interface FinanceList { from: string; to: string; entries: FinanceEntry[]; totals: { biaya: number; jual: number; ekorJual: number; bibit: number } }
+export interface FinanceInput {
+  date: string; kind: FinanceKind; category: string; qty?: number; amount: number; note?: string;
+  /** jual saja: kurangi populasi; expected = jumlah ayam yang terakhir dilihat pengguna */
+  reduceFlock?: boolean; expected?: number;
 }
 export interface LightWindow { on: string; off: string }
 export interface Rules {
@@ -127,6 +136,9 @@ export const api = {
   flockEvents: (coopId: string, from: string, to: string) => call<{ events: FlockEvent[] }>('GET', `/coops/${id(coopId)}/flock-events?from=${from}&to=${to}`),
   addFlockEvent: (coopId: string, body: { date: string; kind: FlockKind; count: number; note?: string; expected: number }) =>
     call<{ event: FlockEvent }>('POST', `/coops/${id(coopId)}/flock-events`, body),
+  finance: (coopId: string, from: string, to: string) => call<FinanceList>('GET', `/coops/${id(coopId)}/finance?from=${from}&to=${to}`),
+  addFinance: (coopId: string, body: FinanceInput) => call<{ entry: FinanceEntry; flockCount: number }>('POST', `/coops/${id(coopId)}/finance`, body),
+  deleteFinance: (coopId: string, entryId: number) => call<{ ok: true }>('DELETE', `/coops/${id(coopId)}/finance/${entryId}`),
   rules: (coopId: string) => call<{ rules: Rules & { updatedAt: string | null; updatedBy: string | null }; timeZone: string }>('GET', `/coops/${id(coopId)}/rules`),
   saveRules: (coopId: string, rules: Rules) => call<{ rules: Rules }>('PUT', `/coops/${id(coopId)}/rules`, rules),
   alerts: (coopId: string, status: 'open' | 'all' = 'all', limit = 50) => call<{ alerts: Alert[] }>('GET', `/coops/${id(coopId)}/alerts?status=${status}&limit=${limit}`),

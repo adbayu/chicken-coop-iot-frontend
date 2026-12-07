@@ -12,6 +12,8 @@ import { hydrateLottie } from '../../lottie.ts';
 import { Login, Signup } from './Auth.tsx';
 import { Camera, Controls, Home, Monitor, Notifications, Profile, type RunCommand } from './pages.tsx';
 import { Eggs } from './Eggs.tsx';
+import { Finance } from './Finance.tsx';
+import { Tips } from './Tips.tsx';
 import { FEATURES } from '../../features.ts';
 import { Empty, Icon, TimeThemeControls, useTimeTheme, type TimeTheme } from './ui.tsx';
 import '../../tokens.css';
@@ -20,11 +22,16 @@ import '../../user-mobile.css';
 import '../../user-theme.css';
 import '../../lottie.css';
 
-const ALL_PAGES = [
+/** bottom: false = hanya di menu samping (desktop) dan ubin Beranda; navigasi bawah ponsel tetap 6 ikon. */
+interface PageDef { id: string; to: string; label: string; mobileLabel: string; icon: string; title: string; subtitle: string; bottom?: false }
+
+const ALL_PAGES: PageDef[] = [
   { id: 'home', to: '/app', label: 'Beranda', mobileLabel: 'Home', icon: 'home', title: 'Ringkasan kandang', subtitle: 'Kondisi ayam dan perangkat.' },
   { id: 'monitor', to: '/app/monitor', label: 'Monitoring', mobileLabel: 'Pantau', icon: 'activity', title: 'Monitoring', subtitle: 'Udara dan status perangkat.' },
   { id: 'controls', to: '/app/controls', label: 'Kontrol', mobileLabel: 'Kontrol', icon: 'sliders', title: 'Kontrol kandang', subtitle: 'Pompa air, lampu, dan musik.' },
   { id: 'eggs', to: '/app/eggs', label: 'Catatan telur', mobileLabel: 'Telur', icon: 'egg', title: 'Catatan telur', subtitle: 'Produksi telur harian dan jumlah ayam.' },
+  { id: 'finance', to: '/app/finance', label: 'Untung & HPP', mobileLabel: 'Untung', icon: 'wallet', title: 'Untung & HPP', subtitle: 'Biaya, penjualan ayam, dan keuntungan.', bottom: false },
+  { id: 'tips', to: '/app/tips', label: 'Tips rawat ayam', mobileLabel: 'Tips', icon: 'leaf', title: 'Tips rawat ayam', subtitle: 'Suhu yang pas dan tanda ayam kurang sehat.', bottom: false },
   { id: 'camera', to: '/app/camera', label: 'Kamera', mobileLabel: 'Kamera', icon: 'camera', title: 'Kamera kandang', subtitle: 'Area kandang.' },
   { id: 'notifications', to: '/app/notifications', label: 'Notifikasi', mobileLabel: 'Notif.', icon: 'bell', title: 'Notifikasi', subtitle: 'Pemberitahuan kandang.' },
   { id: 'profile', to: '/app/profile', label: 'Profil', mobileLabel: 'Profil', icon: 'user', title: 'Profil pengguna', subtitle: 'Informasi akun pengguna.' },
@@ -272,10 +279,12 @@ function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, 
     return stop;
   }, [pageId, ready]);
 
-  const links = (mobile: boolean) => PAGES.map((p) => <Link key={p.id} className={`nav-link${p.id === pageId ? ' is-active' : ''}`} to={p.to} aria-current={p.id === pageId ? 'page' : undefined}><Icon name={p.icon} /><span>{mobile ? p.mobileLabel : p.label}</span>{p.id === 'notifications' && badge}</Link>);
+  const links = (mobile: boolean) => PAGES.filter((p) => !mobile || p.bottom !== false).map((p) => <Link key={p.id} className={`nav-link${p.id === pageId ? ' is-active' : ''}`} to={p.to} aria-current={p.id === pageId ? 'page' : undefined}><Icon name={p.icon} /><span>{mobile ? p.mobileLabel : p.label}</span>{p.id === 'notifications' && badge}</Link>);
 
   const content = () => {
     if (pageId === 'camera' && FEATURES.camera) return <Camera />;
+    // isi statis: tetap bisa dibaca walau data kandang belum ada
+    if (pageId === 'tips') return <Tips tempC={data.dashboard?.telemetry?.temperatureC ?? null} online={model.online} />;
     if (pageId === 'profile') return <Profile user={user} onSaved={saveUser} onLogout={logout} />;
     if (!data.dashboard) {
       return <div className="page-stack"><section className="surface-card">
@@ -287,6 +296,7 @@ function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, 
     if (pageId === 'monitor') return <Monitor key={coopId} model={model} live={data.dashboard.telemetry} coopId={coopId} onError={handleError} />;
     if (pageId === 'notifications') return <Notifications activity={data.activity} alerts={data.alerts} meId={user.id} coopName={data.dashboard.coop.name} />;
     if (pageId === 'eggs') return <Eggs key={coopId} coopId={coopId} dashboard={data.dashboard} notify={notify} reloadDashboard={reload} />;
+    if (pageId === 'finance') return <Finance key={coopId} coopId={coopId} dashboard={data.dashboard} notify={notify} reloadDashboard={reload} />;
     if (pageId === 'controls') return <Controls key={coopId} model={model} actuators={data.dashboard.actuators} pending={pending} run={run} notify={notify} />;
     return <Home model={model} notify={notify} alerts={openAlerts} />;
   };

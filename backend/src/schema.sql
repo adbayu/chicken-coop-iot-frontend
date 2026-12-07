@@ -140,6 +140,25 @@ CREATE TABLE IF NOT EXISTS flock_events (
   CONSTRAINT flock_events_count_chk CHECK (count > 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Catatan keuangan kandang: biaya (bibit, pakan, dst) dan penjualan ayam. amount = total Rupiah.
+CREATE TABLE IF NOT EXISTS finance_entries (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  coop_id CHAR(36) NOT NULL,
+  entry_date CHAR(10) NOT NULL,
+  kind VARCHAR(8) NOT NULL,
+  category VARCHAR(16) NOT NULL,
+  qty INT NULL,
+  amount BIGINT NOT NULL,
+  note VARCHAR(200) NOT NULL DEFAULT '',
+  created_by CHAR(36) NULL,
+  created_at BIGINT NOT NULL,
+  INDEX finance_coop_date (coop_id, entry_date),
+  CONSTRAINT finance_coop_fk FOREIGN KEY (coop_id) REFERENCES coops(id) ON DELETE CASCADE,
+  CONSTRAINT finance_user_fk FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT finance_kind_chk CHECK (kind IN ('biaya', 'jual')),
+  CONSTRAINT finance_amount_chk CHECK (amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- Ambang peringatan dan jadwal lampu per kandang. Kolom NULL = tidak dipakai.
 CREATE TABLE IF NOT EXISTS coop_rules (
   coop_id CHAR(36) NOT NULL PRIMARY KEY,

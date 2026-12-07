@@ -89,21 +89,6 @@ body {
   outline-offset: 2px;
 }
 
-/* latar blueprint: grid teknik halus, sama dengan panel admin */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, var(--line-soft) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--line-soft) 1px, transparent 1px);
-  background-size: 34px 34px;
-  -webkit-mask-image: radial-gradient(ellipse 100% 80% at 50% 0%, #000 30%, transparent 78%);
-  mask-image: radial-gradient(ellipse 100% 80% at 50% 0%, #000 30%, transparent 78%);
-  opacity: .85;
-}
 #app { position: relative; z-index: 1; }
 
 /* ---------- kartu & permukaan: garis 1px, sudut 14px, bayangan tipis ---------- */
