@@ -1,6 +1,6 @@
 /** Halaman admin yang memuat datanya sendiri: log, produksi, peringatan, aturan, riwayat sensor. */
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { api, type AdminLogItem, type Alert, type EggLog, type FlockEvent, type LightWindow, type Rules } from '../../api.ts';
+import { api, type AdminLogItem, type Alert, type DeviceLog, type EggLog, type FlockEvent, type LightWindow, type Rules } from '../../api.ts';
 import { CATEGORY_LABELS, LOG_HEAD, actorName, dayBounds, logAction, logRow, logStatus } from '../../admin/logs.ts';
 import { TrendBars } from './BarTrend.tsx';
 import { alertDuration, describeAlert } from '../../alerts.ts';
@@ -122,6 +122,71 @@ function describeFilter(data: AdminData, f: { from: string; to: string; coopId: 
   if (f.actorId) parts.push(f.actorId === 'system' ? 'Jadwal otomatis' : data.users.find((u) => u.id === f.actorId)?.name ?? '');
   if (f.category) parts.push(CATEGORY_LABELS[f.category as keyof typeof CATEGORY_LABELS]);
   return parts.join(' · ');
+}
+
+/* --------------------------------------------------------- log perangkat */
+
+const uptime = (s: number | null) => {
+  if (s == null) return '—';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h} jam ${m} mnt` : m ? `${m} mnt` : `${s} dtk`;
+};
+
+/** Log yang dikirim ESP32: saat menyala lagi (dengan jejak sebelum restart) dan berkala. */
+export function DeviceLogsPage({ data, handleError }: Common) {
+  const esp = data.devices.filter((d) => d.type === 'esp');
+  const [deviceId, setDeviceId] = useState('');
+  const [items, setItems] = useState<DeviceLog[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async (before?: number) => {
+    setLoading(true);
+    try {
+      const page = await api.admin.deviceLogs({ deviceId, before, limit: 30 });
+      setItems((current) => (before ? [...current, ...page.items] : page.items));
+      setNext(page.nextBefore);
+      setError('');
+    } catch (cause) {
+      setError(handleError(cause));
+    }
+    setLoading(false);
+  }, [deviceId, handleError]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  return <Card>
+    <CardHead title="Log dari ESP32" detail="Dikirim saat perangkat menyala lagi (berisi jejak sebelum restart) dan tiap 10 menit (baris baru saja). Butuh firmware 1.1.6."
+      extra={<button className="btn btn--sm" type="button" disabled={loading} onClick={() => void load()}>Muat ulang</button>} />
+    <div className="filter-bar">
+      <Filter label="Perangkat"><select value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>
+        <option value="">Semua perangkat</option>
+        {esp.map((d) => <option key={d.id} value={d.id}>{d.name} · {coopName(data, d.coopId)}</option>)}
+      </select></Filter>
+    </div>
+    <ErrorBox text={error} />
+    {items.length
+      ? <div className="device-logs">{items.map((item, i) => <details className="device-log" key={item.id} open={i === 0}>
+        <summary>
+          <span className="device-log-head">
+            <strong>{item.kind === 'boot' ? `Menyala lagi: ${item.resetReason ?? 'alasan tidak diketahui'}` : 'Log berkala'}</strong>
+            <small>{[item.deviceName, item.firmware && `fw ${item.firmware}`, `nyala ${uptime(item.uptimeS)}`].filter(Boolean).join(' · ')}</small>
+          </span>
+          <time dateTime={item.receivedAt}>{when(item.receivedAt)}</time>
+        </summary>
+        {item.kind === 'boot' && <>
+          <h4>Sebelum restart</h4>
+          <pre>{item.previousLog?.trim() || '(kosong: listrik sempat padam total atau baru di-flash)'}</pre>
+          <h4>Sejak menyala</h4>
+        </>}
+        <pre>{item.log.trim() || '(kosong)'}</pre>
+      </details>)}</div>
+      : !loading && <Empty title="Belum ada log perangkat" detail="Log muncul setelah ESP32 memakai firmware 1.1.6 dan tersambung ke server." icon="logs" />}
+    {loading && <p className="hint load-hint">Memuat…</p>}
+    {next && !loading && <div className="load-more"><button className="btn" type="button" onClick={() => void load(next)}>Muat lebih banyak</button></div>}
+  </Card>;
 }
 
 /* ------------------------------------------------------------- produksi */

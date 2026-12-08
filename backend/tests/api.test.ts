@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { buildApp } from '../src/app.js';
 import { openDb, truncateAll } from '../src/db.js';
 import { createUser } from '../src/auth.js';
+import { DEVICE_LOG_KEEP } from '../src/routes/device.js';
 import type { Response as InjectResponse } from 'light-my-request';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -108,6 +109,35 @@ test('ESP: key salah 401; telemetri masuk ke dashboard', async () => {
   assert.equal((await esp('POST', '/api/v1/device/telemetry', { humidity_pct: 150 })).statusCode, 400);
   const series = (await t.admin('GET', `/api/v1/coops/${coop.id}/telemetry`)).json();
   assert.equal(series.points.length, 1);
+});
+
+test('ESP kirim log perangkat; admin bisa baca, yang lama dipangkas', async () => {
+  const t = await setup();
+  const { esp, deviceId } = await coopWithDevice(t);
+  assert.equal((await t.device('salah')('POST', '/api/v1/device/log', { kind: 'boot', log: 'x' })).statusCode, 401);
+  assert.equal((await esp('POST', '/api/v1/device/log', { kind: 'lain', log: 'x' })).statusCode, 400);
+  const boot = await esp('POST', '/api/v1/device/log', {
+    kind: 'boot', firmware: '1.1.6', resetReason: 'TASK_WDT (macet)', uptimeS: 12,
+    previousLog: '[00:10:00] [wifi] putus\n', log: '[00:00:01] boot\n',
+  });
+  assert.equal(boot.statusCode, 201);
+  await esp('POST', '/api/v1/device/log', { kind: 'berkala', uptimeS: 1800, log: 'berkala' });
+  const list = (await t.admin('GET', `/api/v1/admin/device-logs?deviceId=${deviceId}`)).json();
+  assert.equal(list.items.length, 2);
+  assert.equal(list.items[0].kind, 'berkala');
+  assert.deepEqual({ ...list.items[1], id: 0, receivedAt: '' }, {
+    id: 0, deviceId, deviceName: 'ESP32-C3', coopId: list.items[1].coopId, receivedAt: '', kind: 'boot', firmware: '1.1.6',
+    resetReason: 'TASK_WDT (macet)', uptimeS: 12, previousLog: '[00:10:00] [wifi] putus\n', log: '[00:00:01] boot\n',
+  });
+  const page = (await t.admin('GET', '/api/v1/admin/device-logs?limit=1')).json();
+  assert.equal(page.items.length, 1);
+  assert.equal(page.nextBefore, page.items[0].id);
+  // pangkas: hanya DEVICE_LOG_KEEP terakhir yang disimpan
+  for (let i = 0; i < DEVICE_LOG_KEEP; i += 1) await esp('POST', '/api/v1/device/log', { kind: 'berkala', log: `n${i}` });
+  const [{ n }] = await t.db.prepare('SELECT COUNT(*) AS n FROM device_logs').all<{ n: number }>();
+  assert.equal(Number(n), DEVICE_LOG_KEEP);
+  const newest = (await t.admin('GET', '/api/v1/admin/device-logs?limit=1')).json().items[0];
+  assert.equal(newest.log, `n${DEVICE_LOG_KEEP - 1}`);
 });
 
 test('riwayat telemetri menyimpan data terbaru saat dibatasi dan mengembalikan urutan waktu', async () => {

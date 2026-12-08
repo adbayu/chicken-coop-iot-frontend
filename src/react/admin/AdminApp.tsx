@@ -7,7 +7,7 @@ import { Gate } from './Gate.tsx';
 import { ModalView, type Modal } from './Modal.tsx';
 import { Icon, ErrorBox } from './ui.tsx';
 import { Control, Coops, DashboardPage, Settings, THEMES, Unavailable, Users } from './views.tsx';
-import { AlertsPage, HistoryPage, LogsPage, ProductionPage, RulesPage } from './ops.tsx';
+import { AlertsPage, DeviceLogsPage, HistoryPage, LogsPage, ProductionPage, RulesPage } from './ops.tsx';
 import { FEATURES } from '../../features.ts';
 import '../../admin/styles.css';
 
@@ -23,6 +23,7 @@ const ALL_NAV: NavItem[] = [
   { id: 'rules', label: 'Aturan', icon: 'sliders', title: 'Aturan & otomasi', lede: 'Batas peringatan dan jadwal lampu per kandang.' },
   { id: 'cameras', label: 'Kamera', icon: 'camera', title: 'Kamera kandang', lede: 'Sumber kamera.' },
   { id: 'logs', label: 'Log', icon: 'logs', title: 'Log aktivitas', lede: 'Cari per tanggal, kandang, pengguna, atau jenis; ekspor ke CSV/PDF.' },
+  { id: 'device-logs', label: 'Log perangkat', icon: 'logs', title: 'Log perangkat', lede: 'Catatan dari ESP32: kenapa restart, WiFi putus, gagal kirim data.' },
   { id: 'settings', label: 'Pengaturan', icon: 'gear', title: 'Pengaturan', lede: 'Akun admin dan tampilan.' },
 ];
 const NAV = ALL_NAV.filter((n) => n.id !== 'cameras' || FEATURES.camera);
@@ -289,6 +290,7 @@ function App() {
         }} />;
       case 'control': return <Control key={coopId} {...common} run={runCommand} />;
       case 'logs': return <LogsPage {...pageProps} />;
+      case 'device-logs': return <DeviceLogsPage {...pageProps} />;
       case 'settings': return <Settings me={me} theme={theme} setTheme={chooseTheme} notify={notify} handleError={handleError} />;
       case 'notifications': return <AlertsPage {...pageProps} />;
       case 'rules': return <RulesPage {...pageProps} coopId={coopId} pickCoop={setSelected} />;

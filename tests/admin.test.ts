@@ -10,6 +10,7 @@ const users = [user('rani', 'pengguna'), user('budi', 'admin', false)];
 test('rute admin tidak dikenal kembali ke dashboard', () => {
   assert.equal(normalizeAdminPage('x'), 'dashboard');
   assert.equal(normalizeAdminPage('coops'), 'coops');
+  assert.equal(normalizeAdminPage('device-logs'), 'device-logs');
 });
 
 test('pencarian dan filter peran', () => {

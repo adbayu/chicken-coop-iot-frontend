@@ -52,6 +52,10 @@ export interface Alert {
   startedAt: string; resolvedAt: string | null;
 }
 export type LogCategory = 'alat' | 'telur' | 'populasi' | 'pengguna' | 'kandang' | 'perangkat' | 'lainnya';
+export interface DeviceLog {
+  id: number; deviceId: string; deviceName: string; coopId: string; receivedAt: string; kind: 'boot' | 'berkala';
+  firmware: string | null; resetReason: string | null; uptimeS: number | null; previousLog: string | null; log: string;
+}
 export interface AdminLogItem {
   id: string; at: string; category: LogCategory; action: string; actor: { id: string | null; name: string | null };
   coop: { id: string; name: string | null } | null; target: string | null; detail: Record<string, unknown>;
@@ -157,6 +161,8 @@ export const api = {
     rotateKey: (deviceId: string) => call<{ apiKey: string }>('POST', `/admin/devices/${id(deviceId)}/rotate-key`),
     auditLog: (limit = 100) => call<{ entries: AuditEntry[] }>('GET', `/admin/audit-log?limit=${limit}`),
     logs: (query: LogQuery = {}) => call<{ items: AdminLogItem[]; nextBefore: number | null }>('GET', `/admin/logs?${new URLSearchParams(
+      Object.entries(query).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)])).toString()}`),
+    deviceLogs: (query: { deviceId?: string; before?: number; limit?: number } = {}) => call<{ items: DeviceLog[]; nextBefore: number | null }>('GET', `/admin/device-logs?${new URLSearchParams(
       Object.entries(query).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)])).toString()}`),
     alerts: (status: 'open' | 'all' = 'all', limit = 100) => call<{ alerts: Alert[] }>('GET', `/admin/alerts?status=${status}&limit=${limit}`),
     eggs: (from: string, to: string, coopId?: string) => call<{ logs: (EggLog & { coopId: string })[]; flockEvents: (FlockEvent & { coopId: string })[] }>('GET',

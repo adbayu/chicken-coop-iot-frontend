@@ -12,6 +12,10 @@ interface TelemetryBody {
 
 // Perintah yang tidak diambil/di-ack dalam 60 detik dibatalkan, supaya pompa/lampu tidak menyala terlambat.
 export const COMMAND_TTL_MS = 60_000;
+/** log yang disimpan per perangkat; yang lebih lama dihapus (boot + tiap 10 menit ≈ 3 hari; ±500 × 3 KB ≈ 1,5 MB per ESP) */
+export const DEVICE_LOG_KEEP = 500;
+
+interface DeviceLogBody { kind: 'boot' | 'berkala'; firmware?: string; resetReason?: string; uptimeS?: number; previousLog?: string; log: string }
 
 export async function expireStaleCommands(db: Queryable, coopId: string, now = Date.now()): Promise<void> {
   await db.prepare(`UPDATE commands SET status = 'expired', error = 'timeout'
@@ -67,6 +71,30 @@ export default async function deviceRoutes(app: FastifyInstance) {
       return pending.map((c) => ({ id: c.id, actuator: c.actuator, ...JSON.parse(c.payload) }));
     });
     return { commands, serverTime: new Date(now).toISOString() };
+  });
+
+  // ESP mengirim jejak log-nya: sekali sesudah boot (berisi jejak sebelum restart) dan berkala.
+  app.post<{ Body: DeviceLogBody }>('/device/log', {
+    schema: { body: { type: 'object', required: ['kind', 'log'], additionalProperties: false, properties: {
+      kind: { type: 'string', enum: ['boot', 'berkala'] },
+      firmware: { type: 'string', maxLength: 32 },
+      resetReason: { type: 'string', maxLength: 80 },
+      uptimeS: { type: 'integer', minimum: 0 },
+      previousLog: { type: 'string', maxLength: 20000 },
+      log: { type: 'string', maxLength: 20000 },
+    } } },
+  }, async (request, reply) => {
+    const device = request.device;
+    const b = request.body;
+    await tx(db, async (t) => {
+      await t.prepare(`INSERT INTO device_logs (device_id, received_at, kind, firmware, reset_reason, uptime_s, previous_log, log)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(device.id, Date.now(), b.kind, b.firmware ?? null, b.resetReason ?? null,
+        b.uptimeS ?? null, b.previousLog ?? null, b.log);
+      const cut = await t.prepare('SELECT id FROM device_logs WHERE device_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?')
+        .get<{ id: number }>(device.id, DEVICE_LOG_KEEP);
+      if (cut) await t.prepare('DELETE FROM device_logs WHERE device_id = ? AND id <= ?').run(device.id, cut.id);
+    });
+    return reply.code(201).send({ ok: true });
   });
 
   app.post<{ Params: { id: number }; Body: { ok: boolean; error?: string } }>('/device/commands/:id/ack', {

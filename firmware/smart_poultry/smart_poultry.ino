@@ -26,9 +26,10 @@
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <time.h>
+#include <esp_task_wdt.h>
 #include "secrets.h"
 
-#define FW_VERSION "1.1.3"
+#define FW_VERSION "1.1.6"
 #define HOSTNAME   "smartpoultry"   // http://smartpoultry.local
 
 // ---------- pin ----------
@@ -45,10 +46,20 @@ const bool RELAY_OFF = HIGH;
 // ---------- batas & waktu ----------
 const uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;   // gagal sambung saat boot -> hotspot
 const uint32_t WIFI_LOST_TIMEOUT_MS    = 120000;  // putus saat jalan -> hotspot
-const uint32_t WIFI_RETRY_MS           = 30000;   // selama hotspot aktif, coba sambung ulang
+const uint32_t WIFI_RETRY_MS           = 15000;   // putus: sambung ulang sendiri (scan + begin) tiap 15 dtk
 const uint32_t SENSOR_INTERVAL_MS      = 2000;
 const uint32_t SYNC_INTERVAL_MS        = 10000;   // kirim telemetri & ambil perintah
-const uint16_t HTTP_TIMEOUT_MS         = 4000;
+const uint16_t HTTP_TIMEOUT_MS         = 8000;    // jaringan seluler (hotspot/modem) kadang lambat; 4 dtk sering -11
+const uint8_t  TLS_HANDSHAKE_S         = 8;       // bawaan core 120 dtk: sinyal lemah membuat loop macet 2 menit
+const uint8_t  SYNC_FAILS_RECONNECT    = 6;       // 6x gagal sambung ke server (~1 menit) -> sambung ulang WiFi
+// Lonjakan listrik saat relay pompa berpindah bisa membuat ESP macet (bukan restart) sehingga offline
+// berjam-jam dan relay pompa tertahan. Watchdog me-restart bila loop berhenti > 60 dtk, dan bila server
+// tak terjangkau 10 menit (tumpukan WiFi macet) perangkat restart sendiri.
+const uint32_t LOOP_WDT_MS             = 60000;   // > blok terlama yang wajar (sambung + TLS + baca ~25 dtk)
+const uint32_t NO_SYNC_RESTART_MS      = 600000;
+// WiFi tersambung tapi internet/server mati 3 menit -> hotspot setup juga dinyalakan, supaya bisa ganti WiFi dari HP.
+const uint32_t NO_SERVER_PORTAL_MS     = 180000;
+const uint32_t LOG_UPLOAD_MS           = 600000;  // kirim baris log baru ke server tiap 10 menit
 const uint16_t PUMP_DEFAULT_S          = 60;
 const uint16_t PUMP_MAX_S              = 600;     // pompa tidak boleh lebih dari 10 menit sekali jalan
 const uint8_t  TRACK_COUNT             = 4;       // /mp3/0001.mp3 .. 0004.mp3
@@ -89,15 +100,124 @@ struct {
   uint32_t wifiLostSince = 0;
   uint32_t lastWifiRetry = 0;
   uint32_t wifiTurn = 0;         // giliran kandidat WiFi saat tidak ada yang terdengar
+  volatile uint8_t lastReason = 0; // alasan putus terakhir dari driver WiFi
+  uint16_t wifiDrops = 0;        // berapa kali putus sejak boot
+  uint8_t syncFails = 0;         // gagal sambung ke server berturut-turut
+  uint32_t lastSyncOk = 0;       // millis() sinkronisasi sukses terakhir
+  uint16_t syncOkCount = 0;      // statistik untuk log detak tiap menit
+  uint16_t syncFailCount = 0;
+  uint32_t syncMsTotal = 0;
+  uint32_t loopMaxMs = 0;        // iterasi loop terlama sejak detak terakhir
 } st;
+
+// =====================================================================
+// Log: Serial + jejak di RAM RTC yang TIDAK terhapus saat restart oleh watchdog/crash/tombol RST.
+// Setelah ESP macet lalu restart, baris terakhir sebelum macet dicetak saat boot dan bisa dibaca
+// lewat Serial (ketik j) atau http://smartpoultry.local/api/log. Hilang bila listrik benar-benar padam.
+// =====================================================================
+#include <stdarg.h>
+const uint32_t JEJAK_MAGIC = 0x5A17C0DE;
+const size_t   JEJAK_SIZE  = 3072;
+RTC_NOINIT_ATTR char jejakBuf[JEJAK_SIZE];
+RTC_NOINIT_ATTR uint32_t jejakMagic;
+RTC_NOINIT_ATTR uint32_t jejakPos;
+RTC_NOINIT_ATTR uint32_t jejakWrapped;
+portMUX_TYPE jejakLock = portMUX_INITIALIZER_UNLOCKED;
+String jejakSebelumnya;  // isi jejak dari boot sebelumnya, disalin saat boot
+uint32_t jejakCount = 0; // byte yang ditulis ke jejak sejak boot (untuk kirim yang baru saja ke server)
+
+void jejakAppend(const char* s, size_t n) {
+  portENTER_CRITICAL(&jejakLock);
+  for (size_t i = 0; i < n; i++) {
+    jejakBuf[jejakPos++] = s[i];
+    jejakCount++;
+    if (jejakPos >= JEJAK_SIZE) { jejakPos = 0; jejakWrapped = 1; }
+  }
+  portEXIT_CRITICAL(&jejakLock);
+}
+
+String jejakText() {
+  if (jejakMagic != JEJAK_MAGIC || jejakPos >= JEJAK_SIZE) return "";
+  String out;
+  portENTER_CRITICAL(&jejakLock);
+  uint32_t pos = jejakPos;
+  bool wrapped = jejakWrapped == 1;
+  portEXIT_CRITICAL(&jejakLock);
+  out.reserve(JEJAK_SIZE);
+  if (wrapped) for (size_t i = pos; i < JEJAK_SIZE; i++) out += jejakBuf[i];
+  for (size_t i = 0; i < pos; i++) out += jejakBuf[i];
+  if (wrapped) { int nl = out.indexOf('\n'); if (nl >= 0) out.remove(0, nl + 1); }  // buang baris terpotong
+  return out;
+}
+
+// Dipanggil paling awal di setup: simpan jejak boot sebelumnya, lalu mulai jejak baru.
+void jejakBegin() {
+  jejakSebelumnya = jejakText();
+  jejakMagic = JEJAK_MAGIC;
+  jejakPos = 0;
+  jejakWrapped = 0;
+}
+
+// Cap waktu: lama menyala + jam WIB (bila sudah sinkron NTP), mis. "[01:02:03 21:15:07]".
+void stamp(char* b, size_t n) {
+  uint32_t s = millis() / 1000;
+  time_t now = time(nullptr);
+  if (now > 1700000000) {
+    struct tm t;
+    localtime_r(&now, &t);
+    snprintf(b, n, "[%02lu:%02lu:%02lu %02d:%02d:%02d] ", s / 3600, (s / 60) % 60, s % 60, t.tm_hour, t.tm_min, t.tm_sec);
+  } else {
+    snprintf(b, n, "[%02lu:%02lu:%02lu] ", s / 3600, (s / 60) % 60, s % 60);
+  }
+}
+
+// Seperti Serial.printf, plus cap waktu dan disimpan ke jejak. Aman dipanggil dari task event WiFi.
+void catat(const char* fmt, ...) {
+  char line[320];
+  stamp(line, 32);
+  size_t h = strlen(line);
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(line + h, sizeof line - h, fmt, ap);
+  va_end(ap);
+  size_t n = strlen(line);
+  if (n && line[n - 1] != '\n' && n < sizeof line - 1) { line[n++] = '\n'; line[n] = 0; }
+  Serial.print(line);
+  jejakAppend(line, n);
+}
+
+String macStr(const uint8_t* m) {
+  char b[18];
+  snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+  return b;
+}
 
 // =====================================================================
 // Relay
 // =====================================================================
-void setLamp(bool on) {
+// save=false hanya saat boot, sebelum Preferences dibuka atau saat memulihkan status tersimpan.
+void setLamp(bool on, bool save = true) {
   st.lampOn = on;
+  catat("[relay] lampu %s: mulai", on ? "ON" : "OFF");
   digitalWrite(PIN_LAMP, on ? RELAY_ON : RELAY_OFF);
-  Serial.printf("[lampu] %s\n", on ? "ON" : "OFF");
+  delay(150);  // tunggu lonjakan saat kontak relay berpindah, lalu catat ESP masih hidup
+  catat("[relay] lampu %s: selesai, heap %u", on ? "ON" : "OFF", ESP.getFreeHeap());
+  if (save && prefs.getBool("lamp", !on) != on) prefs.putBool("lamp", on);
+}
+
+const char* resetReasonName() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:   return "POWERON (listrik baru menyala)";
+    case ESP_RST_EXT:       return "EXT (tombol RST)";
+    case ESP_RST_SW:        return "SW (restart oleh program)";
+    case ESP_RST_PANIC:     return "PANIC (crash)";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:       return "WDT (program macet)";
+    case ESP_RST_BROWNOUT:  return "BROWNOUT (tegangan drop)";
+    case ESP_RST_USB:       return "USB";
+    default:                return "LAIN";
+  }
 }
 
 void setPump(bool on, uint16_t seconds = 0) {
@@ -105,12 +225,16 @@ void setPump(bool on, uint16_t seconds = 0) {
     uint16_t s = seconds ? seconds : st.pumpMaxS;
     if (s > PUMP_MAX_S) s = PUMP_MAX_S;
     st.pumpUntil = millis() + (uint32_t)s * 1000;
-    Serial.printf("[pompa] ON %u detik\n", s);
+    catat("[pompa] ON %u detik\n", s);
   } else {
-    Serial.println("[pompa] OFF");
+    catat("[pompa] OFF");
   }
   st.pumpOn = on;
+  catat("[relay] pompa %s: mulai", on ? "ON" : "OFF");
   digitalWrite(PIN_PUMP, on ? RELAY_ON : RELAY_OFF);
+  delay(150);  // lonjakan motor pompa 220V paling besar di sini; baris "selesai" = ESP selamat
+  catat("[relay] pompa %s: selesai, WiFi %s, heap %u", on ? "ON" : "OFF",
+        WiFi.status() == WL_CONNECTED ? "tersambung" : "putus", ESP.getFreeHeap());
 }
 
 uint16_t pumpRemainingS() {
@@ -141,7 +265,7 @@ void setMusic(bool on) {
   st.musicOn = on;
   if (on) { dfApplyVolume(); dfPlayTrack(); }
   else dfSend(0x16);
-  Serial.printf("[musik] %s lagu %u vol %u%%\n", on ? "ON" : "OFF", st.track, st.volume);
+  catat("[musik] %s lagu %u vol %u%%\n", on ? "ON" : "OFF", st.track, st.volume);
 }
 
 void setTrack(uint8_t t) {
@@ -175,7 +299,7 @@ void dfPoll() {
       if (st.musicOn && millis() - st.lastFinish > 1500) dfPlayTrack();
       st.lastFinish = millis();
     }
-    else if (cmd == 0x40) Serial.printf("[dfplayer] error %u\n", p);
+    else if (cmd == 0x40) catat("[dfplayer] error %u\n", p);
   }
 }
 
@@ -282,12 +406,21 @@ int wifiCandidates(WifiCred* out) {
 WifiCred pickWifi(uint32_t turn) {
   WifiCred c[3];
   int n = wifiCandidates(c);
+  uint32_t t0 = millis();
   int found = WiFi.scanNetworks();
+  catat("[wifi] scan: %d jaringan terdengar (%lu ms)", found, millis() - t0);
+  // tampilkan WiFi tersimpan yang terdengar beserta kekuatan sinyalnya
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < found; j++)
+      if (WiFi.SSID(j) == c[i].ssid)
+        catat("[wifi]   %s: RSSI %d, kanal %d", c[i].ssid.c_str(), (int)WiFi.RSSI(j), (int)WiFi.channel(j));
   for (int i = 0; i < n; i++)
     for (int j = 0; j < found; j++)
       if (WiFi.SSID(j) == c[i].ssid) { WiFi.scanDelete(); return c[i]; }
   WiFi.scanDelete();
-  return c[turn % n];
+  WifiCred pick = c[turn % n];
+  catat("[wifi] tidak ada WiFi tersimpan yang terdengar, coba %s (mungkin tersembunyi)", pick.ssid.c_str());
+  return pick;
 }
 
 void wifiConnect(uint32_t turn) {
@@ -295,7 +428,7 @@ void wifiConnect(uint32_t turn) {
   WifiCred w = pickWifi(turn);
   WiFi.begin(w.ssid.c_str(), w.pass.c_str());
   WiFi.setTxPower(WIFI_TX_POWER);
-  Serial.printf("[wifi] menyambung ke %s ...\n", w.ssid.c_str());
+  catat("[wifi] menyambung ke %s ...\n", w.ssid.c_str());
 }
 
 void startPortal() {
@@ -305,7 +438,7 @@ void startPortal() {
   WiFi.softAP(AP_SSID, AP_PASS);
   WiFi.setTxPower(WIFI_TX_POWER);
   dns.start(53, "*", WiFi.softAPIP());
-  Serial.printf("[wifi] hotspot %s aktif, buka http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+  catat("[wifi] hotspot %s aktif, buka http://%s\n", AP_SSID, WiFi.softAPIP().toString().c_str());
 }
 
 void stopPortal() {
@@ -314,41 +447,96 @@ void stopPortal() {
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
   st.portal = false;
-  Serial.println("[wifi] hotspot dimatikan");
+  catat("[wifi] hotspot dimatikan");
 }
 
+// Dipanggil dari task event WiFi. Semua kejadian penting dicatat agar urutan sambung/putus terlihat,
+// termasuk HP yang tersambung ke hotspot setup perangkat.
+void onWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  switch (event) {
+    case ARDUINO_EVENT_WIFI_STA_CONNECTED: {
+      char ssid[33] = {0};
+      memcpy(ssid, info.wifi_sta_connected.ssid, min((size_t)info.wifi_sta_connected.ssid_len, sizeof ssid - 1));
+      catat("[wifi] terhubung ke router %s (BSSID %s, kanal %u), menunggu IP...", ssid,
+            macStr(info.wifi_sta_connected.bssid).c_str(), info.wifi_sta_connected.channel);
+      break;
+    }
+    case ARDUINO_EVENT_WIFI_STA_GOT_IP:
+      catat("[wifi] dapat IP %s dari router", IPAddress(info.got_ip.ip_info.ip.addr).toString().c_str());
+      break;
+    case ARDUINO_EVENT_WIFI_STA_LOST_IP:
+      catat("[wifi] IP hilang (router tidak memperpanjang DHCP)");
+      break;
+    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+      st.lastReason = info.wifi_sta_disconnected.reason;
+      catat("[wifi] driver: putus/gagal, alasan %u (%s), RSSI %d", info.wifi_sta_disconnected.reason,
+            WiFi.disconnectReasonName((wifi_err_reason_t)info.wifi_sta_disconnected.reason), (int)info.wifi_sta_disconnected.rssi);
+      break;
+    case ARDUINO_EVENT_WIFI_AP_START:
+      catat("[hotspot] hotspot setup menyala");
+      break;
+    case ARDUINO_EVENT_WIFI_AP_STACONNECTED:
+      catat("[hotspot] HP tersambung ke hotspot (MAC %s), total %d", macStr(info.wifi_ap_staconnected.mac).c_str(),
+            WiFi.softAPgetStationNum());
+      break;
+    case ARDUINO_EVENT_WIFI_AP_STAIPASSIGNED:
+      catat("[hotspot] HP mendapat IP %s", IPAddress(info.wifi_ap_staipassigned.ip.addr).toString().c_str());
+      break;
+    case ARDUINO_EVENT_WIFI_AP_STADISCONNECTED:
+      catat("[hotspot] HP keluar dari hotspot (MAC %s)", macStr(info.wifi_ap_stadisconnected.mac).c_str());
+      break;
+    default: break;
+  }
+}
+
+const char* wifiReasonName() { return WiFi.disconnectReasonName((wifi_err_reason_t)st.lastReason); }
+
 void onWifiConnected() {
-  Serial.printf("[wifi] tersambung %s, IP %s\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str());
+  catat("[wifi] tersambung %s, IP %s, RSSI %d\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
   st.wifiLostSince = 0;
+  st.syncFails = 0;
   configTime(TZ_OFFSET_S, 0, "pool.ntp.org", "time.google.com");
   MDNS.end();
   if (MDNS.begin(HOSTNAME)) MDNS.addService("http", "tcp", 80);
-  stopPortal();
+  // Dengan server: hotspot baru dimatikan sesudah sinkron server berhasil (WiFi bisa tersambung tanpa internet).
+  if (!strlen(DEVICE_API_KEY)) stopPortal();
 }
 
 void wifiBegin() {
+  WiFi.onEvent(onWifiEvent);
   WiFi.mode(WIFI_STA);
+  // Modem sleep (bawaan) melewatkan beacon; dengan sinyal lemah router memutus perangkat (BEACON_TIMEOUT).
+  // Perangkat ditenagai listrik PLN, jadi WiFi dibiarkan selalu bangun.
+  WiFi.setSleep(false);
   WiFi.setHostname(HOSTNAME);
   wifiConnect(0);
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < WIFI_CONNECT_TIMEOUT_MS) delay(250);
   if (WiFi.status() == WL_CONNECTED) onWifiConnected();
-  else { Serial.println("[wifi] gagal tersambung"); startPortal(); }
+  else { catat("[wifi] gagal tersambung"); startPortal(); }
 }
 
+// Core ESP32 hanya mencoba sambung ulang sekali per kejadian, tanpa scan ulang. Dulu firmware baru ikut
+// menyambung ulang setelah hotspot setup aktif (120 + 30 dtk), jadi tiap putus = offline sekitar 2,5 menit.
+// Sekarang: 15 dtk setelah putus firmware scan + sambung ulang sendiri, diulang tiap 15 dtk.
 void wifiLoop() {
   static bool wasConnected = WiFi.status() == WL_CONNECTED;
   bool connected = WiFi.status() == WL_CONNECTED;
   if (connected && !wasConnected) onWifiConnected();
+  if (!connected && wasConnected) {
+    st.wifiDrops++;
+    catat("[wifi] putus, alasan %u (%s), putus ke-%u sejak boot\n", st.lastReason, wifiReasonName(), st.wifiDrops);
+  }
   wasConnected = connected;
 
   if (connected) return;
-  if (!st.wifiLostSince) st.wifiLostSince = millis();
-  if (!st.portal && millis() - st.wifiLostSince > WIFI_LOST_TIMEOUT_MS) startPortal();
-  if (st.portal && millis() - st.lastWifiRetry > WIFI_RETRY_MS) {
-    st.lastWifiRetry = millis();
+  uint32_t now = millis();
+  if (!st.wifiLostSince) { st.wifiLostSince = now; st.lastWifiRetry = now; }
+  if (now - st.lastWifiRetry > WIFI_RETRY_MS) {
+    st.lastWifiRetry = now;
     wifiConnect(++st.wifiTurn);
   }
+  if (!st.portal && millis() - st.wifiLostSince > WIFI_LOST_TIMEOUT_MS) startPortal();
 }
 
 String num(float v, int dec) { return isnan(v) ? "null" : String(v, dec); }
@@ -359,6 +547,7 @@ String jb(bool b) { return b ? "true" : "false"; }
 // =====================================================================
 // POST JSON ke SERVER_URL + path. Mengembalikan kode HTTP (<=0 = gagal sambung).
 int serverPost(const String& path, const String& body, String* response) {
+  esp_task_wdt_reset();  // satu sinkronisasi bisa berisi beberapa POST (telemetri + ack), masing-masing ~25 dtk maks
   String url = String(SERVER_URL) + path;
   WiFiClient plain;
   WiFiClientSecure secure;
@@ -368,16 +557,24 @@ int serverPost(const String& path, const String& body, String* response) {
   bool ok;
   if (url.startsWith("https://")) {
     secure.setCACert(SERVER_CA);   // sertifikat server wajib diverifikasi
+    secure.setHandshakeTimeout(TLS_HANDSHAKE_S);
     ok = http.begin(secure, url);
   } else {
     ok = http.begin(plain, url);   // hanya untuk uji di jaringan lokal
   }
-  if (!ok) return -1;
+  if (!ok) { catat("[server] %s: alamat server tidak valid", path.c_str()); return -1; }
   http.addHeader("Content-Type", "application/json");
   http.addHeader("Authorization", String("Bearer ") + DEVICE_API_KEY);
+  uint32_t t0 = millis();
   int code = http.POST(body);
   if (code > 0 && response) *response = http.getString();
   http.end();
+  uint32_t ms = millis() - t0;
+  // Gagal atau lambat dicatat lengkap; yang normal cukup masuk ringkasan per menit.
+  if (code <= 0) catat("[server] %s gagal: %d %s (%lu ms, RSSI %d)", path.c_str(), code,
+                       HTTPClient::errorToString(code).c_str(), ms, (int)WiFi.RSSI());
+  else if (ms > 3000) catat("[server] %s lambat: HTTP %d dalam %lu ms (RSSI %d)", path.c_str(), code, ms, (int)WiFi.RSSI());
+  if (code == 200) { st.syncOkCount++; st.syncMsTotal += ms; } else st.syncFailCount++;
   return code;
 }
 
@@ -401,6 +598,7 @@ void runCommand(const String& obj) {
   String on = jsonRaw(obj, "on");
   if (!id.length() || (on != "true" && on != "false")) return;
   bool wanted = on == "true";
+  catat("[perintah] #%s dari server: %s %s", id.c_str(), actuator.c_str(), wanted ? "ON" : "OFF");
   const char* error = nullptr;
 
   if (actuator == "lighting") setLamp(wanted);
@@ -418,7 +616,7 @@ void runCommand(const String& obj) {
 
   String ack = error ? String("{\"ok\":false,\"error\":\"") + error + "\"}" : String("{\"ok\":true}");
   int code = serverPost("/api/v1/device/commands/" + id + "/ack", ack, nullptr);
-  if (code != 200) Serial.printf("[server] ack perintah %s gagal (%d)\n", id.c_str(), code);
+  if (code != 200) catat("[server] ack perintah %s gagal (%d)\n", id.c_str(), code);
 }
 
 String telemetryJson() {
@@ -433,11 +631,61 @@ String telemetryJson() {
   return j;
 }
 
+String escapeJson(String v);
+
+// Kirim log ke server (halaman admin "Log perangkat"). Sekali sesudah boot: jejak sebelum restart +
+// log boot ini. Lalu tiap 10 menit: hanya baris baru (maks. isi jejak 3 KB). Gagal: dicoba lagi nanti.
+bool logBootSent = false;
+uint32_t logSentCount = 0;   // jejakCount yang sudah terkirim
+uint32_t lastLogUpload = 0;
+
+void uploadLog() {
+  bool boot = !logBootSent;
+  if (!boot && millis() - lastLogUpload < LOG_UPLOAD_MS) return;
+  lastLogUpload = millis();
+  uint32_t count = jejakCount;
+  String text = jejakText();
+  if (!boot) {
+    uint32_t fresh = count - logSentCount;
+    if (fresh == 0) return;
+    if (fresh < text.length()) text = text.substring(text.length() - fresh);
+  }
+  String j = "{\"kind\":\"";
+  j += boot ? "boot" : "berkala";
+  j += "\",\"firmware\":\"" FW_VERSION "\",\"resetReason\":\"" + escapeJson(resetReasonName()) + "\",";
+  j += "\"uptimeS\":" + String(millis() / 1000) + ",";
+  if (boot) j += "\"previousLog\":\"" + escapeJson(jejakSebelumnya) + "\",";
+  j += "\"log\":\"" + escapeJson(text) + "\"}";
+  text = String();
+  int code = serverPost("/api/v1/device/log", j, nullptr);
+  // 404/400 = server belum mendukung; jangan ulang terus
+  if (code == 201 || code == 404 || code == 400) {
+    logBootSent = true;
+    logSentCount = count;
+  } else {
+    catat("[server] kirim log gagal (%d)", code);
+  }
+}
+
 void serverSync() {
   if (!strlen(DEVICE_API_KEY) || WiFi.status() != WL_CONNECTED) return;
   String response;
   int code = serverPost("/api/v1/device/telemetry", telemetryJson(), &response);
-  if (code != 200) { Serial.printf("[server] sinkronisasi gagal (%d)\n", code); return; }
+  if (code != 200) {
+    catat("[server] sinkronisasi gagal (%d), RSSI %d\n", code, (int)WiFi.RSSI());
+    // WiFi terlihat tersambung tapi server tak terjangkau (kode <= 0): sambungan macet, sambung ulang WiFi.
+    if (code <= 0 && ++st.syncFails >= SYNC_FAILS_RECONNECT) {
+      st.syncFails = 0;
+      catat("[wifi] server tak terjangkau 1 menit, sambung ulang WiFi");
+      wifiConnect(st.wifiTurn);
+    }
+    return;
+  }
+  st.syncFails = 0;
+  st.lastSyncOk = millis();
+  // online lagi: matikan hotspot, kecuali HP masih tersambung (sedang isi WiFi baru)
+  if (st.portal && WiFi.softAPgetStationNum() == 0) stopPortal();
+  uploadLog();
 
   int pos = response.indexOf("\"commands\":[");
   if (pos < 0) return;
@@ -467,7 +715,7 @@ String statusJson() {
   bool sta = WiFi.status() == WL_CONNECTED;
   String j = "{";
   j += "\"device\":\"smart-poultry\",\"fw\":\"" FW_VERSION "\",";
-  j += "\"uptimeS\":" + String(millis() / 1000) + ",";
+  j += "\"uptimeS\":" + String(millis() / 1000) + ",\"resetReason\":\"" + resetReasonName() + "\",";
   j += "\"time\":" + (now < 0 ? String("null") : "\"" + hhmm(now) + "\"") + ",";
   j += "\"sensor\":{\"ok\":" + jb(st.sensorOk) + ",\"temperatureC\":" + num(st.temperatureC, 1) +
        ",\"humidityPercent\":" + num(st.humidityPercent, 1) + "},";
@@ -479,7 +727,8 @@ String statusJson() {
   j += "\"schedule\":{\"lamp\":" + scheduleJson(st.lampSch) + ",\"music\":" + scheduleJson(st.musicSch) + "},";
   j += "\"wifi\":{\"mode\":\"" + String(st.portal ? (sta ? "sta+ap" : "ap") : "sta") + "\",\"ssid\":\"" +
        escapeJson(sta ? WiFi.SSID() : savedSsid()) + "\",\"ip\":\"" + (sta ? WiFi.localIP().toString() : "") +
-       "\",\"rssi\":" + (sta ? String(WiFi.RSSI()) : "null") + "}";
+       "\",\"rssi\":" + (sta ? String(WiFi.RSSI()) : "null") + ",\"drops\":" + String(st.wifiDrops) +
+       ",\"lastReason\":\"" + String(st.lastReason) + " " + wifiReasonName() + "\"}";
   j += "}";
   return j;
 }
@@ -489,7 +738,10 @@ void sendStatus() { sendJson(200, statusJson()); }
 void sendError(int code, const String& msg) { sendJson(code, "{\"error\":\"" + msg + "\"}"); }
 
 bool authorized() {
-  if (strlen(DEVICE_API_KEY) && server.header("Authorization") == String("Bearer ") + DEVICE_API_KEY) return true;
+  bool ok = strlen(DEVICE_API_KEY) && server.header("Authorization") == String("Bearer ") + DEVICE_API_KEY;
+  catat("[http] %s %s dari %s%s", server.method() == HTTP_GET ? "GET" : "POST", server.uri().c_str(),
+        server.client().remoteIP().toString().c_str(), ok ? "" : " DITOLAK (API key salah)");
+  if (ok) return true;
   sendError(401, "API key tidak valid");
   return false;
 }
@@ -611,8 +863,17 @@ String escapeText(String v) {
 }
 
 String escapeJson(String v) {
-  v.replace("\\", "\\\\"); v.replace("\"", "\\\"");
-  return v;
+  String out;
+  out.reserve(v.length() + 32);
+  for (size_t i = 0; i < v.length(); i++) {
+    char c = v[i];
+    if (c == '\\' || c == '"') { out += '\\'; out += c; }
+    else if (c == '\n') out += "\\n";
+    else if (c == '\t') out += "\\t";
+    else if ((uint8_t)c < 0x20) continue;  // \r dan karakter kontrol lain dibuang
+    else out += c;
+  }
+  return out;
 }
 
 void handleRoot() {
@@ -620,6 +881,7 @@ void handleRoot() {
     server.send(200, "text/plain", "Smart Poultry " FW_VERSION " aktif. API: /api/status");
     return;
   }
+  catat("[hotspot] HP %s membuka halaman setup WiFi", server.client().remoteIP().toString().c_str());
   String opts;
   int n = WiFi.scanNetworks();
   for (int i = 0; i < n; i++) {
@@ -639,6 +901,7 @@ void handleWifiSave() {
   if (!ssid.length()) { server.send(400, "text/plain", "SSID kosong"); return; }
   prefs.putString("ssid", ssid);
   prefs.putString("pass", server.arg("pass"));
+  catat("[hotspot] WiFi baru disimpan dari HP: %s, restart", ssid.c_str());
   server.send(200, "text/html", "<meta charset='utf-8'><p style='font:16px sans-serif'>Tersimpan. Perangkat restart dan menyambung ke <b>" + escapeText(ssid) + "</b>.</p>");
   delay(1000);
   ESP.restart();
@@ -659,6 +922,13 @@ void setupServer() {
   static const char* headers[] = {"Authorization"};
   server.collectHeaders(headers, 1);
   server.on("/api/status", HTTP_GET, []() { if (authorized()) sendStatus(); });
+  // Jejak log: boot sebelumnya (sebelum restart/macet) + boot sekarang, teks biasa.
+  server.on("/api/log", HTTP_GET, []() {
+    if (!authorized()) return;
+    server.send(200, "text/plain; charset=utf-8", String("=== jejak sebelum restart terakhir (") + resetReasonName() + ") ===\n" +
+      (jejakSebelumnya.length() ? jejakSebelumnya : String("(kosong: listrik sempat padam atau baru di-flash)\n")) +
+      "\n=== sejak boot ini ===\n" + jejakText());
+  });
   server.on("/api/lamp", HTTP_POST, apiLamp);
   server.on("/api/pump", HTTP_POST, apiPump);
   server.on("/api/pump/config", HTTP_POST, apiPumpConfig);
@@ -679,13 +949,19 @@ void serialCommand(char c) {
     case 'p': setPump(!st.pumpOn); break;
     case 'm': setMusic(!st.musicOn); break;
     case '1': case '2': case '3': case '4': setTrack(c - '0'); if (!st.musicOn) setMusic(true); break;
-    case '+': setVolume(min(100, st.volume + 10)); Serial.printf("[musik] vol %u%%\n", st.volume); break;
-    case '-': setVolume(max(0, st.volume - 10)); Serial.printf("[musik] vol %u%%\n", st.volume); break;
+    case '+': setVolume(min(100, st.volume + 10)); catat("[musik] vol %u%%\n", st.volume); break;
+    case '-': setVolume(max(0, st.volume - 10)); catat("[musik] vol %u%%\n", st.volume); break;
     case '0': setLamp(false); setPump(false); setMusic(false); break;
     case 's': Serial.println(statusJson()); break;
+    case 'j':
+      Serial.printf("=== jejak sebelum restart terakhir (%s) ===\n", resetReasonName());
+      Serial.print(jejakSebelumnya.length() ? jejakSebelumnya : String("(kosong)\n"));
+      Serial.println("=== sejak boot ini ===");
+      Serial.print(jejakText());
+      break;
     case 'w': startPortal(); break;
     case '\n': case '\r': case ' ': break;
-    default: Serial.println("l=lampu p=pompa m=musik 1-4=lagu +/-=volume 0=semua OFF s=status w=hotspot");
+    default: Serial.println("l=lampu p=pompa m=musik 1-4=lagu +/-=volume 0=semua OFF s=status j=jejak log w=hotspot");
   }
 }
 
@@ -695,9 +971,10 @@ void setup() {
   // (= relay aktif-LOW MENYALA). Akibatnya dulu lampu/pompa menyala sejak boot padahal status
   // terlapor mati. Jadi: jadikan OUTPUT dulu, langsung paksa OFF lewat setLamp/setPump supaya
   // pin dan status yang dilaporkan ke server selalu sama.
+  jejakBegin();  // sebelum log apa pun: simpan jejak boot sebelumnya
   pinMode(PIN_LAMP, OUTPUT);
   pinMode(PIN_PUMP, OUTPUT);
-  setLamp(false);
+  setLamp(false, false);
   setPump(false);
 
   Serial.begin(115200);
@@ -705,9 +982,22 @@ void setup() {
   Wire.begin(PIN_SDA, PIN_SCL);
   Wire.setClock(100000);
   delay(1500);
-  Serial.println("\n=== Smart Poultry " FW_VERSION " ===");
+  catat("=== Smart Poultry " FW_VERSION " ===");
+  catat("[boot] alasan restart: %s", resetReasonName());
+  if (jejakSebelumnya.length()) {
+    // Baris terakhir di sini = hal terakhir yang dikerjakan ESP sebelum macet/restart.
+    Serial.println("----- jejak sebelum restart (baris terakhir = sebelum macet) -----");
+    Serial.print(jejakSebelumnya);
+    Serial.println("----- akhir jejak -----");
+  }
 
   prefs.begin("poultry", false);
+  // Lampu kembali ke status terakhir sebelum restart (listrik padam, brownout, crash). Dulu lampu selalu
+  // mati setelah restart, jadi terlihat "mati sendiri". Pompa sengaja tidak dipulihkan demi keamanan.
+  if (prefs.getBool("lamp", false)) {
+    catat("[boot] lampu dipulihkan ke ON");
+    setLamp(true, false);
+  }
   st.track = constrain(prefs.getUChar("track", 1), 1, TRACK_COUNT);
   st.volume = constrain(prefs.getUChar("volume", 100), 0, 100);
   st.pumpMaxS = constrain(prefs.getUShort("pumpMaxS", PUMP_DEFAULT_S), 1, PUMP_MAX_S);
@@ -723,10 +1013,49 @@ void setup() {
 
   wifiBegin();
   setupServer();
+
+  // Watchdog untuk task loop: restart bila loop macet. Dipasang setelah wifiBegin (boleh blok 30 dtk).
+  esp_task_wdt_config_t wdt = { .timeout_ms = LOOP_WDT_MS, .idle_core_mask = 0, .trigger_panic = true };
+  if (esp_task_wdt_reconfigure(&wdt) != ESP_OK) esp_task_wdt_init(&wdt);
+  esp_task_wdt_add(NULL);
+  st.lastSyncOk = millis();
   Serial.println("Ketik ? untuk daftar perintah Serial");
 }
 
+// Ringkasan tiap menit: bukti ESP masih hidup dan kondisi WiFi/server/memori saat itu.
+void heartbeat() {
+  bool sta = WiFi.status() == WL_CONNECTED;
+  uint32_t avg = st.syncOkCount ? st.syncMsTotal / st.syncOkCount : 0;
+  catat("[detak] WiFi %s %s RSSI %d | server ok %u gagal %u, rata2 %lu ms, sukses terakhir %lus lalu | heap %u (min %u) | loop maks %lu ms | lampu %s pompa %s",
+        sta ? "OK" : "PUTUS", sta ? WiFi.SSID().c_str() : "-", sta ? (int)WiFi.RSSI() : 0,
+        st.syncOkCount, st.syncFailCount, avg, (millis() - st.lastSyncOk) / 1000,
+        ESP.getFreeHeap(), ESP.getMinFreeHeap(), st.loopMaxMs, st.lampOn ? "ON" : "OFF", st.pumpOn ? "ON" : "OFF");
+  st.syncOkCount = st.syncFailCount = 0;
+  st.syncMsTotal = 0;
+  st.loopMaxMs = 0;
+}
+
 void loop() {
+  esp_task_wdt_reset();
+  static uint32_t loopStart = millis();
+  uint32_t took = millis() - loopStart;  // lama putaran sebelumnya
+  loopStart = millis();
+  if (took > st.loopMaxMs) st.loopMaxMs = took;
+  if (took > 5000) catat("[loop] satu putaran tertahan %lu ms", took);
+  static uint32_t lastBeat = 0;
+  if (millis() - lastBeat >= 60000) { lastBeat = millis(); heartbeat(); }
+  // Server tak terjangkau 10 menit padahal tidak ada yang memakai hotspot setup: tumpukan WiFi kemungkinan
+  // macet setelah gangguan listrik; restart (lampu dipulihkan, pompa aman mati).
+  if (strlen(DEVICE_API_KEY) && millis() - st.lastSyncOk > NO_SYNC_RESTART_MS && WiFi.softAPgetStationNum() == 0) {
+    catat("[wifi] 10 menit tanpa server, restart perangkat");
+    delay(200);
+    ESP.restart();
+  }
+  if (strlen(DEVICE_API_KEY) && !st.portal && millis() - st.lastSyncOk > NO_SERVER_PORTAL_MS) {
+    catat("[wifi] server/internet tak terjangkau 3 menit (WiFi %s), nyalakan hotspot",
+          WiFi.status() == WL_CONNECTED ? "tersambung" : "putus");
+    startPortal();
+  }
   server.handleClient();
   if (st.portal) dns.processNextRequest();
   wifiLoop();
@@ -735,7 +1064,7 @@ void loop() {
   if (Serial.available()) serialCommand(Serial.read());
 
   if (st.pumpOn && pumpRemainingS() == 0) {
-    Serial.println("[pompa] batas waktu tercapai");
+    catat("[pompa] batas waktu tercapai");
     setPump(false);
   }
 
