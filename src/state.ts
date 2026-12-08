@@ -7,7 +7,7 @@ export type { PageId } from './ui-types.ts';
 export type ControlKey = 'waterPump' | 'lighting' | 'music';
 export const ACTUATOR_OF = { waterPump: 'water_pump', lighting: 'lighting', music: 'music' } as const;
 
-const PAGES = new Set<string>(['login', 'signup', 'home', 'monitor', 'controls', 'eggs', 'finance', 'tips', ...(FEATURES.camera ? ['camera'] : []), 'notifications', 'profile']);
+const PAGES = new Set<string>(['login', 'signup', 'home', 'monitor', 'controls', 'eggs', ...(FEATURES.finance ? ['finance'] : []), ...(FEATURES.tips ? ['tips'] : []), ...(FEATURES.camera ? ['camera'] : []), 'notifications', 'profile']);
 
 export function normalizePage(page: string | null | undefined): PageId {
   return page && PAGES.has(page) ? (page as PageId) : 'home';
