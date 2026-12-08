@@ -263,6 +263,32 @@ export default async function adminRoutes(app) {
       ORDER BY a.resolved_at IS NULL DESC, a.id DESC LIMIT ?`).all(...(coopId ? [coopId] : []), limit);
         return { alerts: rows.map(alertView) };
     });
+    /* ---------- log perangkat (dikirim ESP32), terbaru dulu ---------- */
+    app.get('/admin/device-logs', {
+        schema: { querystring: { type: 'object', properties: {
+                    deviceId: { type: 'string', maxLength: 64 }, before: { type: 'integer', minimum: 1 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
+                } } },
+    }, async (request) => {
+        const { deviceId, before, limit = 30 } = request.query;
+        const where = ['1 = 1'];
+        const args = [];
+        if (deviceId) {
+            where.push('l.device_id = ?');
+            args.push(deviceId);
+        }
+        if (before) {
+            where.push('l.id < ?');
+            args.push(before);
+        }
+        const rows = await db.prepare(`SELECT l.*, d.name AS device_name, d.coop_id FROM device_logs l JOIN devices d ON d.id = l.device_id
+      WHERE ${where.join(' AND ')} ORDER BY l.id DESC LIMIT ?`).all(...args, limit + 1);
+        const more = rows.length > limit;
+        const items = rows.slice(0, limit).map((r) => ({
+            id: r.id, deviceId: r.device_id, deviceName: r.device_name, coopId: r.coop_id, receivedAt: iso(r.received_at), kind: r.kind,
+            firmware: r.firmware, resetReason: r.reset_reason, uptimeS: r.uptime_s, previousLog: r.previous_log, log: r.log,
+        }));
+        return { items, nextBefore: more ? items[items.length - 1].id : null };
+    });
     /* ---------- log gabungan (perubahan data + perintah alat) dengan filter ---------- */
     app.get('/admin/logs', {
         schema: { querystring: { type: 'object', properties: {

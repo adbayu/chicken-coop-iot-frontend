@@ -67,6 +67,22 @@ CREATE TABLE IF NOT EXISTS telemetry (
   CONSTRAINT telemetry_coop_fk FOREIGN KEY (coop_id) REFERENCES coops(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Log dari ESP32 (jejak sebelum restart + log boot sekarang), untuk halaman admin "Log perangkat".
+CREATE TABLE IF NOT EXISTS device_logs (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  device_id CHAR(36) NOT NULL,
+  received_at BIGINT NOT NULL,
+  kind VARCHAR(8) NOT NULL,
+  firmware VARCHAR(32) NULL,
+  reset_reason VARCHAR(80) NULL,
+  uptime_s INT NULL,
+  previous_log MEDIUMTEXT NULL,
+  log MEDIUMTEXT NOT NULL,
+  INDEX device_logs_device_time (device_id, received_at),
+  CONSTRAINT device_logs_device_fk FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE,
+  CONSTRAINT device_logs_kind_chk CHECK (kind IN ('boot', 'berkala'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS actuator_state (
   coop_id CHAR(36) NOT NULL,
   actuator VARCHAR(16) NOT NULL,
