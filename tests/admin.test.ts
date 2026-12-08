@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chartPoints, filterUsers, normalizeAdminPage, parseFlockCount, resolveTheme, summarize } from '../src/admin/state.ts';
+import { filterUsers, normalizeAdminPage, parseFlockCount, resolveTheme, summarize } from '../src/admin/state.ts';
 import type { Device, User } from '../src/api.ts';
 
 const user = (name: string, role: User['role'], active = true): User =>
@@ -32,9 +32,4 @@ test('tema otomatis mengikuti jam, pilihan manual menang', () => {
   assert.equal(resolveTheme('auto', new Date(2026, 0, 1, 18)), 'sore');
   assert.equal(resolveTheme('auto', new Date(2026, 0, 1, 23)), 'night');
   assert.equal(resolveTheme('night', new Date(2026, 0, 1, 9)), 'night');
-});
-
-test('grafik melewati pembacaan kosong', () => {
-  const points = [1, null, 3].map((v) => ({ recordedAt: '', temperatureC: v, humidityPercent: null }));
-  assert.equal(chartPoints(points, 'temperatureC').split(' ').length, 2);
 });

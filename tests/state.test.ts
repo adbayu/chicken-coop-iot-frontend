@@ -56,9 +56,9 @@ test('halaman kamera disembunyikan selama fiturnya belum pasti', () => {
   assert.equal(normalizePage('eggs'), 'eggs');
 });
 
-test('halaman Untung & HPP dan Tips dikenali', () => {
-  assert.equal(normalizePage('finance'), 'finance');
-  assert.equal(normalizePage('tips'), 'tips');
+test('halaman Untung & HPP dan Tips disembunyikan dulu', () => {
+  assert.equal(normalizePage('finance'), 'home');
+  assert.equal(normalizePage('tips'), 'home');
 });
 
 test('volume hanya bilangan bulat 0-100', () => {

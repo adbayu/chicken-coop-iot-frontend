@@ -37,7 +37,8 @@ const ALL_PAGES: PageDef[] = [
   { id: 'profile', to: '/app/profile', label: 'Profil', mobileLabel: 'Profil', icon: 'user', title: 'Profil pengguna', subtitle: 'Informasi akun pengguna.' },
 ];
 
-const PAGES = ALL_PAGES.filter((p) => p.id !== 'camera' || FEATURES.camera);
+const HIDDEN = new Set([...(FEATURES.camera ? [] : ['camera']), ...(FEATURES.finance ? [] : ['finance']), ...(FEATURES.tips ? [] : ['tips'])]);
+const PAGES = ALL_PAGES.filter((p) => !HIDDEN.has(p.id));
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -284,7 +285,7 @@ function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, 
   const content = () => {
     if (pageId === 'camera' && FEATURES.camera) return <Camera />;
     // isi statis: tetap bisa dibaca walau data kandang belum ada
-    if (pageId === 'tips') return <Tips tempC={data.dashboard?.telemetry?.temperatureC ?? null} online={model.online} />;
+    if (pageId === 'tips' && FEATURES.tips) return <Tips tempC={data.dashboard?.telemetry?.temperatureC ?? null} online={model.online} />;
     if (pageId === 'profile') return <Profile user={user} onSaved={saveUser} onLogout={logout} />;
     if (!data.dashboard) {
       return <div className="page-stack"><section className="surface-card">
@@ -296,7 +297,7 @@ function Shell({ pageId, user, coops, coopId, data, time, pending, run, notify, 
     if (pageId === 'monitor') return <Monitor key={coopId} model={model} live={data.dashboard.telemetry} coopId={coopId} onError={handleError} />;
     if (pageId === 'notifications') return <Notifications activity={data.activity} alerts={data.alerts} meId={user.id} coopName={data.dashboard.coop.name} />;
     if (pageId === 'eggs') return <Eggs key={coopId} coopId={coopId} dashboard={data.dashboard} notify={notify} reloadDashboard={reload} />;
-    if (pageId === 'finance') return <Finance key={coopId} coopId={coopId} dashboard={data.dashboard} notify={notify} reloadDashboard={reload} />;
+    if (pageId === 'finance' && FEATURES.finance) return <Finance key={coopId} coopId={coopId} dashboard={data.dashboard} notify={notify} reloadDashboard={reload} />;
     if (pageId === 'controls') return <Controls key={coopId} model={model} actuators={data.dashboard.actuators} pending={pending} run={run} notify={notify} />;
     return <Home model={model} notify={notify} alerts={openAlerts} />;
   };
